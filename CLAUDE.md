@@ -94,6 +94,20 @@ testing in the PR.
        `-r`, so nothing is replaced)
      - screenshots (`screencap` piped straight to the PC, so nothing is left on the phone)
      The ADB safety guard stays: no rm, mv, uninstall or clear.
+  5. **Android bloatware remover** (owner said yes, 2026-12-01). Opt-in, Android only (an
+     iPhone can't do this over USB).
+     - Uses only `pm disable-user --user 0` or `pm uninstall --user 0`. Both keep the app in
+       the system image, so `cmd package install-existing` (or `pm enable`) undoes them.
+       No root, no removal from the system partition, no `pm clear`.
+     - The user confirms each app separately; nothing is removed in bulk without a
+       per-app tick, and core system packages are never offered.
+     - Every change is written to a restore list on the PC (package, action, date, phone
+       serial), with a one-click "Restore" for each entry and for all.
+     - Say plainly that it frees less space than people expect (the APK stays on the
+       system partition; only updates and app data go).
+     - This is the one exception to the ADB guard's "no uninstall": the guard allows only
+       these exact `--user 0` forms, only when called from this feature. It needs its own
+       review before it is built.
   - **Out of scope:**
     - Genuine-parts verification: there are no factory records to check against. Only
       what the phone itself reports is shown.
