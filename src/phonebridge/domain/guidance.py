@@ -244,3 +244,66 @@ NOT_A_BACKUP = Guidance(
         "%USERPROFILE%\\Apple\\MobileSync\\Backup."
     ),
 )
+
+TRANSFER_INTERRUPTED = Guidance(
+    title="The Android phone was disconnected",
+    message=(
+        "Everything copied so far is safe on the phone. When you resume, PhoneBridge carries "
+        "on from where it stopped and doesn't copy anything twice."
+    ),
+    steps=(
+        "Plug the Android phone back in and unlock it.",
+        "If it asks to allow USB debugging again, tap \"Allow\".",
+        "Click \"Resume\".",
+    ),
+)
+
+TRANSFER_STORAGE_FULL = Guidance(
+    title="The Android phone is full",
+    message="The phone ran out of space part-way through. Everything copied so far is safe.",
+    steps=(
+        "Free up space on the Android phone.",
+        "Click \"Resume\" to copy the rest.",
+    ),
+)
+
+CONTACTS_IMPORT = Guidance(
+    title="One last step for contacts, on the Android phone",
+    message=(
+        "Android asks you to confirm before adding contacts. PhoneBridge has opened the "
+        "import screen on the phone."
+    ),
+    steps=(
+        "On the Android phone, choose where to save the contacts (usually your Google "
+        "account, so they're backed up) and tap \"Import\" or \"OK\".",
+        "If nothing opened: open the Contacts app, go to Settings (or Fix & manage) > "
+        "Import from file, and pick \"iPhone contacts.vcf\" in Download > PhoneBridge.",
+    ),
+)
+
+CONTACTS_IMPORT_MANUAL = Guidance(
+    title="One last step for contacts, on the Android phone",
+    message=(
+        "Your contacts are saved on the Android phone as \"iPhone contacts.vcf\" in "
+        "Download > PhoneBridge. Android needs you to import them yourself."
+    ),
+    steps=(
+        "Open the Contacts app on the Android phone.",
+        "Go to Settings (on some phones: Fix & manage, or Manage contacts) > Import > "
+        "\".vcf file\".",
+        "Pick \"iPhone contacts.vcf\" in Download > PhoneBridge, choose your Google account "
+        "so they're backed up, and tap \"Import\".",
+    ),
+)
+
+TRANSFER_FAILED = Guidance(
+    title="Copying stopped unexpectedly",
+    message=(
+        "Something went wrong that PhoneBridge didn't expect. Everything copied so far is "
+        "safe on the phone. Details are in the log file."
+    ),
+    steps=(
+        "Check that both phones are still plugged in and the Android phone is unlocked.",
+        "Click \"Resume\". Files that are already copied aren't copied again.",
+    ),
+)

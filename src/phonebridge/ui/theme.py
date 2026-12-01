@@ -96,7 +96,26 @@ def font_family() -> str:
     return '"Inter", "Noto Sans", "DejaVu Sans", sans-serif'
 
 
+def _check_icon(colour: str) -> str:
+    """A tick for checked boxes, written once per colour (QSS needs a file path)."""
+    import tempfile
+    from pathlib import Path
+
+    folder = Path(tempfile.gettempdir()) / "phonebridge-ui"
+    path = folder / f"check-{colour.lstrip('#')}.svg"
+    if not path.exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">'
+            f'<path d="M4.5 9.5l3 3 6-7" fill="none" stroke="{colour}" stroke-width="2.2" '
+            'stroke-linecap="round" stroke-linejoin="round"/></svg>',
+            encoding="utf-8",
+        )
+    return path.as_posix()
+
+
 def build_stylesheet(p: Palette) -> str:
+    _CHECK_ICON = _check_icon(p.accent_text)  # noqa: N806 - reads like a constant in the QSS
     tone_rules = []
     for tone, (fg, soft) in p.tones.items():
         tone_rules.append(
@@ -104,6 +123,7 @@ def build_stylesheet(p: Palette) -> str:
 QLabel[class="pill"][tone="{tone.value}"] {{ color: {fg}; background: {soft}; border: 1px solid {soft}; }}
 QFrame[class="banner"][tone="{tone.value}"] {{ background: {soft}; border: 1px solid {soft}; }}
 QFrame[class="banner"][tone="{tone.value}"] QLabel[class="banner-title"] {{ color: {fg}; }}
+QLabel[class="tile-number"][tone="{tone.value}"] {{ color: {fg}; }}
 """
         )
     return f"""
@@ -179,6 +199,28 @@ QLineEdit:focus {{ border: 2px solid {p.focus}; padding: 7px 9px; }}
 QDialog {{ background: {p.bg}; }}
 QLabel[class="row-title"] {{ font-weight: 600; }}
 QLabel[class="row-unavailable"] {{ color: {p.text_subtle}; font-weight: 600; }}
+
+/* Choices */
+QCheckBox {{ spacing: 10px; }}
+QCheckBox:disabled {{ color: {p.text_subtle}; }}
+QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px;
+    border: 1.5px solid {p.text_subtle}; background: {p.surface}; }}
+QCheckBox::indicator:hover {{ border-color: {p.accent}; }}
+QCheckBox::indicator:checked {{ background: {p.accent}; border-color: {p.accent};
+    image: url("{_CHECK_ICON}"); }}
+QCheckBox::indicator:disabled {{ background: {p.surface_alt}; border-color: {p.border}; }}
+QCheckBox[class="row-check"] {{ font-weight: 600; }}
+QDateEdit {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: {RADIUS_SM}px;
+    padding: 6px 8px; min-width: 120px; }}
+QDateEdit:disabled {{ color: {p.text_subtle}; background: {p.surface_alt}; }}
+QDateEdit:focus {{ border: 2px solid {p.focus}; padding: 5px 7px; }}
+QDateEdit::drop-down {{ border: none; width: 20px; }}
+
+/* Result tiles */
+QFrame[class="tile"] {{ background: {p.surface}; border: 1px solid {p.border};
+    border-radius: {RADIUS_LG}px; }}
+QLabel[class="tile-number"] {{ font-size: 28px; font-weight: 700; }}
+QLabel[class="tile-label"] {{ color: {p.text_muted}; }}
 QToolTip {{ background: {p.surface}; color: {p.text}; border: 1px solid {p.border}; padding: 6px; }}
 {''.join(tone_rules)}
 """

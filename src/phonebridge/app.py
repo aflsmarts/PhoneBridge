@@ -42,27 +42,63 @@ def build_monitor() -> DeviceMonitor:
     return DeviceMonitor(IPhoneDetector(), AndroidDetector(AdbProvider()))
 
 
+def parse_args(argv: list[str]):
+    import argparse
+
+    from phonebridge.simulator.demo import add_arguments
+
+    parser = argparse.ArgumentParser(prog="phonebridge", description="Move data from an iPhone "
+                                     "to an Android phone.")
+    add_arguments(parser)
+    args, _qt_args = parser.parse_known_args(argv[1:])
+    return args
+
+
 def main(argv: list[str] | None = None) -> int:
     from pathlib import Path
 
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
+    from phonebridge.paths import app_data_dir
+    from phonebridge.services.transfer_service import TransferService
     from phonebridge.ui import theme
     from phonebridge.ui.dialogs import ask_password
-    from phonebridge.ui.main_window import STEP_BACKUP, MainWindow
+    from phonebridge.ui.main_window import STEP_BACKUP, STEP_CONNECT, MainWindow
     from phonebridge.ui.screens.backup import BackupFlow, BackupFlowHooks
+    from phonebridge.ui.transfer_flow import TransferFlow, TransferHooks
     from phonebridge.ui.workers import AdbDownloader, DevicePoller
 
+    argv = argv if argv is not None else sys.argv
+    args = parse_args(argv)
     log_path = setup_logging()
     log.info("%s %s starting on %s", APP_NAME, __version__, sys.platform)
 
-    app = QApplication(argv if argv is not None else sys.argv)
+    app = QApplication(argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
     theme.apply(app)
 
+    demo = None
+    if args.simulate:
+        from phonebridge.simulator.demo import DemoEnvironment, options_from
+
+        demo = DemoEnvironment(options_from(args))
+        monitor = demo.monitor()
+        backup_backend = demo.iphone
+        work_dir = demo.work_dir
+        adb_provider = lambda: demo.adb  # noqa: E731
+    else:
+        adb_provider = AdbProvider()
+        monitor = DeviceMonitor(IPhoneDetector(), AndroidDetector(adb_provider))
+        backup_backend = PyMobileDeviceBackupBackend()
+        work_dir = default_work_dir()
+
     window = MainWindow(log_path=str(log_path))
-    poller = DevicePoller(build_monitor())
+    if demo is not None:
+        window.setWindowTitle("PhoneBridge (demo with simulated phones)")
+    poller = DevicePoller(monitor)
     poller.snapshot.connect(window.show_snapshot)
     window.connect_screen.check_again.connect(poller.poll_now)
 
@@ -74,17 +110,71 @@ def main(argv: list[str] | None = None) -> int:
         answer = QMessageBox.question(window, title, text)
         return answer == QMessageBox.StandardButton.Yes
 
-    backup_flow = BackupFlow(
-        window.backup_screen,
-        BackupService(PyMobileDeviceBackupBackend(), default_work_dir()),
-        BackupFlowHooks(
-            ask_password=lambda error: ask_password(window, error),
-            choose_folder=choose_folder,
+    def set_polling(on: bool) -> None:
+        if on:
+            poller.resume()
+        else:
+            poller.pause()
+
+    backup_service = BackupService(backup_backend, work_dir)
+    backup_hooks = BackupFlowHooks(
+        ask_password=lambda error: ask_password(window, error),
+        choose_folder=choose_folder,
+        confirm=confirm,
+        set_device_polling=set_polling,
+    )
+    if demo is not None:
+        backup_hooks.open_backup = demo.open_backup
+    backup_flow = BackupFlow(window.backup_screen, backup_service, backup_hooks)
+
+    def make_target(android):
+        from phonebridge.devices.android_target import AndroidTarget
+
+        adb = adb_provider()
+        if adb is None:
+            from phonebridge.domain import guidance
+            from phonebridge.domain.guidance import PhoneBridgeError
+
+            raise PhoneBridgeError(guidance.ADB_MISSING)
+        return AndroidTarget(adb, android.serial, android.sdk)
+
+    def delete_backup(opened) -> None:
+        info = opened.backup.info
+        backup_flow.release_backup()
+        backup_service.delete_backup(info.udid or info.folder.name, info.folder, user_confirmed=True)
+
+    if demo is not None:
+        # Clicking Resume in the demo plugs the simulated cable back in first.
+        window.transfer_screen.resume_clicked.connect(demo.plug_android_back_in)
+    transfer_flow = TransferFlow(
+        window.choose_screen, window.review_screen, window.transfer_screen, window.done_screen,
+        TransferService(work_dir),
+        TransferHooks(
+            make_target=make_target,
             confirm=confirm,
-            set_device_polling=lambda on: poller.resume() if on else poller.pause(),
+            set_device_polling=set_polling,
+            open_path=lambda path: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))),
+            delete_backup=delete_backup,
+            reports_dir=(demo.root if demo else app_data_dir()) / "reports",
         ),
     )
-    backup_flow.finished.connect(lambda _opened: window.show_coming_next())
+    transfer_flow.navigate.connect(window.go_to)
+    transfer_flow.back_to_backup.connect(lambda: window.go_to(STEP_BACKUP))
+    transfer_flow.finished.connect(window.close)
+    poller.snapshot.connect(lambda snapshot: transfer_flow.update_android(snapshot.android))
+
+    def go_to_transfer(opened) -> None:
+        android = window.connect_screen.snapshot.android if window.connect_screen.snapshot else None
+        if opened is None:
+            return
+        if android is None:
+            QMessageBox.information(window, "Plug in the Android phone",
+                                    "Connect the Android phone again to choose what to move.")
+            window.go_to(STEP_CONNECT)
+            return
+        transfer_flow.begin(opened, android)
+
+    backup_flow.finished.connect(go_to_transfer)
 
     def go_to_backup() -> None:
         snapshot = window.connect_screen.snapshot
@@ -95,10 +185,21 @@ def main(argv: list[str] | None = None) -> int:
 
     window.connect_screen.continue_clicked.connect(go_to_backup)
 
+    def can_close() -> bool:
+        if not transfer_flow.busy:
+            return True
+        return confirm("Stop copying and quit?",
+                       "PhoneBridge is still copying. If you quit now, everything copied so far "
+                       "stays on the Android phone and you can carry on next time.")
+
     def shutdown() -> None:
         poller.shutdown()
+        transfer_flow.close()
         backup_flow.close()
+        if demo is not None:
+            demo.cleanup()
 
+    window.can_close(can_close)
     window.on_close(shutdown)
 
     downloader: AdbDownloader | None = None

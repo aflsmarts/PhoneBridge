@@ -1,3 +1,4 @@
+import sqlite3
 import sys
 import types
 from pathlib import Path
@@ -82,9 +83,13 @@ def fake_decrypt_lib(monkeypatch):
 
         def save_manifest_file(self, output_filename):
             Path(output_filename).write_bytes((self.folder / "Manifest.db").read_bytes())
+            # Like the real library: a default (thread-bound) sqlite connection.
+            self._temp_decrypted_manifest_db_path = output_filename
+            self._temp_manifest_db_conn = sqlite3.connect(output_filename)
 
         def extract_file(self, *, relative_path, domain_like, output_filename):
             from tests.backup_factory import file_id
+            self._temp_manifest_db_conn.execute("SELECT 1")  # Fails if thread-bound.
             fid = file_id(domain_like, relative_path)
             Path(output_filename).write_bytes((self.folder / fid[:2] / fid).read_bytes())
 
@@ -138,3 +143,26 @@ def test_reader_does_not_keep_the_password(tmp_path, fake_decrypt_lib):
     folder = make_backup(tmp_path / "b", SAMPLE_FILES, encrypted=True)
     with open_backup(folder, password="correct horse") as backup:
         assert "correct horse" not in repr(vars(backup))
+
+
+def test_encrypted_backup_can_be_read_from_another_thread(tmp_path, fake_decrypt_lib):
+    """The UI opens a backup on one worker thread and transfers from another."""
+    import threading
+
+    folder = make_backup(tmp_path / "b", SAMPLE_FILES, encrypted=True)
+    backup = open_backup(folder, password="correct horse")
+    entry = backup.manifest.find("HomeDomain", "Library/SMS/sms.db")
+    errors = []
+
+    def work():
+        try:
+            backup.extract(entry, tmp_path / "sms.db")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+    backup.close()
+    assert errors == []
+    assert (tmp_path / "sms.db").read_bytes() == b"sms"

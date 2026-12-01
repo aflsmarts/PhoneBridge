@@ -16,7 +16,9 @@ import logging
 import os
 import plistlib
 import shutil
+import sqlite3
 import tempfile
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -152,6 +154,7 @@ class EncryptedBackupReader(_BaseBackup):
             self._backup = EncryptedBackup(backup_directory=str(info.folder), passphrase=password)
             index = self._index_dir / "Manifest.db"
             self._backup.save_manifest_file(str(index))
+            self._allow_other_threads()
         except IncorrectPassphraseError as exc:
             self._cleanup_index()
             raise PhoneBridgeError(guidance.WRONG_BACKUP_PASSWORD) from exc
@@ -160,17 +163,29 @@ class EncryptedBackupReader(_BaseBackup):
             raise
         self.manifest = Manifest(index)
 
+    def _allow_other_threads(self) -> None:
+        """The backup is opened on one worker thread and read on others (planning, the
+        transfer). iphone_backup_decrypt keeps a thread-bound sqlite connection, so swap it
+        for one that may be shared; :attr:`_lock` keeps access to it one thread at a time."""
+        self._lock = threading.Lock()
+        conn = getattr(self._backup, "_temp_manifest_db_conn", None)
+        db_path = getattr(self._backup, "_temp_decrypted_manifest_db_path", None)
+        if conn is not None and db_path:
+            conn.close()
+            self._backup._temp_manifest_db_conn = sqlite3.connect(db_path, check_same_thread=False)
+
     def extract(self, entry: BackupEntry, destination: Path) -> Path:
         partial = self._prepare_destination(destination)
         # Files with no encryption key (empty files) can't go through the decryptor.
         if not entry.metadata.encrypted:
             partial.write_bytes(b"")
         else:
-            self._backup.extract_file(
-                relative_path=entry.relative_path,
-                domain_like=entry.domain,
-                output_filename=str(partial),
-            )
+            with self._lock:
+                self._backup.extract_file(
+                    relative_path=entry.relative_path,
+                    domain_like=entry.domain,
+                    output_filename=str(partial),
+                )
         os.replace(partial, destination)
         _apply_times(destination, entry)
         return destination

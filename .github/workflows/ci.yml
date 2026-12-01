@@ -45,3 +45,24 @@ jobs:
         with:
           name: screenshots
           path: screenshots/
+
+  simulation:
+    name: End-to-end simulations (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+      - name: Run every scenario
+        shell: bash
+        run: |
+          python tools/simulate.py --out simulation-report.md
+          cat simulation-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulation-report
+          path: simulation-report.md

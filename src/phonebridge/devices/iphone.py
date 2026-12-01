@@ -20,6 +20,14 @@ from phonebridge.domain import guidance
 from phonebridge.domain.devices import DetectionResult, IPhoneInfo, IPhoneStatus
 
 log = logging.getLogger(__name__)
+_last_logged: set[str] = set()
+
+
+def _log_once(message: str) -> None:
+    """Detection runs every few seconds; log each distinct state once, not every poll."""
+    if message not in _last_logged:
+        _last_logged.add(message)
+        log.info("%s", message)
 
 USBMUX_TCP_ADDRESS = ("127.0.0.1", 27015)  # Apple Mobile Device Service on Windows
 APPLE_SERVICE_NAME = "Apple Mobile Device Service"
@@ -196,9 +204,7 @@ class IPhoneDetector:
                 product_type=values.get("ProductType"),
                 ios_version=values.get("ProductVersion"),
             )
-            log.info(
-                "iPhone: %s, iOS %s, status %s", info.display_model, info.ios_version, status.value
-            )
+            _log_once(f"iPhone: {info.display_model}, iOS {info.ios_version}, status {status.value}")
             return info
         finally:
             await lockdown.close()

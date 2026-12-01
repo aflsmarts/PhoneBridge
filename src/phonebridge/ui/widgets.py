@@ -19,6 +19,8 @@ from phonebridge.domain.guidance import Guidance
 from phonebridge.ui import theme
 from phonebridge.ui.theme import Tone
 
+SPACE_CARD_H = theme.SPACE_6
+
 
 def styled(widget: QWidget, cls: str, **props: str) -> QWidget:
     """Tag a widget with a design-system class (and optional properties) and re-polish it."""
@@ -49,6 +51,54 @@ def divider() -> QFrame:
     line = QFrame()
     styled(line, "divider")
     return line
+
+
+def clear_layout(layout) -> None:
+    """Remove and delete every widget in a layout (used when re-rendering lists)."""
+    while layout.count():
+        item = layout.takeAt(0)
+        if item.widget():
+            item.widget().deleteLater()
+        elif item.layout():
+            clear_layout(item.layout())
+
+
+class Card(QFrame):
+    """A titled surface. Add content to ``card.content``."""
+
+    def __init__(self, title: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        styled(self, "card")
+        self.content = QVBoxLayout(self)
+        self.content.setContentsMargins(SPACE_CARD_H, theme.SPACE_5, SPACE_CARD_H, theme.SPACE_5)
+        self.content.setSpacing(theme.SPACE_3)
+        self.heading = label(title, "h2")
+        self.heading.setVisible(bool(title))
+        self.content.addWidget(self.heading)
+
+
+class StatTile(QFrame):
+    """A big number with a caption, e.g. "128 / Copied"."""
+
+    def __init__(self, caption: str, tone: Tone = Tone.NEUTRAL, parent: QWidget | None = None):
+        super().__init__(parent)
+        styled(self, "tile")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(theme.SPACE_5, theme.SPACE_4, theme.SPACE_5, theme.SPACE_4)
+        layout.setSpacing(2)
+        self.number = label("0", "tile-number")
+        self.number.setProperty("tone", tone.value)
+        self.caption = label(caption, "tile-label")
+        layout.addWidget(self.number)
+        layout.addWidget(self.caption)
+
+    def set_value(self, value: int, tone: Tone | None = None) -> None:
+        self.number.setText(f"{value:,}")
+        if tone is not None:
+            self.number.setProperty("tone", tone.value)
+            repolish(self.number)
+        self.setAccessibleName(f"{self.caption.text()}: {value:,}")
 
 
 class StatusPill(QLabel):
