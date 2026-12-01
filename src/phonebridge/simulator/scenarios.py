@@ -445,6 +445,22 @@ class _LogCapture(logging.Handler):
         self.lines.append(self.format(record))
 
 
+def _reading_leaves_database_unchanged(root: Path) -> bool:
+    """Behavioural check (works in the packaged app too, where there's no source code)."""
+    from phonebridge.simulator.iphone import SampleFile
+    from phonebridge.simulator.whatsapp import whatsapp_files
+    from phonebridge.transfer.whatsapp import read_chats
+
+    db = next(f for f in whatsapp_files(SampleFile, time.time()) if f.path == "ChatStorage.sqlite")
+    path = root / "ChatStorage.sqlite"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(db.data)
+    before = _sha(path.read_bytes())
+    chats = read_chats(path, lambda _p: None)
+    leftovers = [p.name for p in path.parent.iterdir() if p.name.startswith("ChatStorage.sqlite-")]
+    return bool(chats) and _sha(path.read_bytes()) == before and not leftovers
+
+
 def _whatsapp_selection() -> Selection:
     return Selection(frozenset({Category.WHATSAPP}), PhotoOptions())
 
@@ -588,10 +604,8 @@ def scenario_whatsapp_guide(root: Path) -> ScenarioResult:
     r.check("Warns that a reset erases the Android phone, so WhatsApp goes first",
             "erases" in new.warning and "first" in new.warning)
     r.check("No phone plugged in: asks to plug it in", unknown.checks[0].state is CheckState.CONFIRM)
-    import phonebridge.transfer.whatsapp as reader
-    source = Path(reader.__file__).read_text(encoding="utf-8")
-    r.check("The WhatsApp reader opens the database read-only",
-            "mode=ro" in source and "INSERT" not in source.upper().replace("INSERTED", ""))
+    r.check("Reading WhatsApp's database leaves it byte-for-byte unchanged",
+            _reading_leaves_database_unchanged(root))
     return r
 
 

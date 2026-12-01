@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from phonebridge.domain import guidance
 from phonebridge.ui import theme
@@ -36,24 +36,23 @@ class DoneScreen(Screen):
         self.body.addLayout(tiles)
         self.body.addSpacing(theme.SPACE_4)
 
+        # Sections share one layout, so a hidden section leaves no gap behind.
+        sections = QVBoxLayout()
+        sections.setSpacing(theme.SPACE_3)
         self.contacts_banner = GuidanceBanner()
         self.contacts_banner.action_clicked.connect(self.open_contacts_clicked)
-        self.body.addWidget(self.contacts_banner)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.contacts_banner)
 
         self.calendar_banner = GuidanceBanner()
         self.calendar_banner.action_clicked.connect(self.open_calendar_clicked)
-        self.body.addWidget(self.calendar_banner)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.calendar_banner)
 
         self.messages_banner = GuidanceBanner()
-        self.body.addWidget(self.messages_banner)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.messages_banner)
 
         self.whatsapp_banner = GuidanceBanner()
         self.whatsapp_banner.action_clicked.connect(self.whatsapp_guide_clicked)
-        self.body.addWidget(self.whatsapp_banner)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.whatsapp_banner)
 
         self.where_card = Card("Where to find everything on the Android phone")
         self._where = QGridLayout()
@@ -61,8 +60,7 @@ class DoneScreen(Screen):
         self._where.setVerticalSpacing(theme.SPACE_2)
         self._where.setColumnStretch(1, 1)
         self.where_card.content.addLayout(self._where)
-        self.body.addWidget(self.where_card)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.where_card)
 
         self.failures_card = Card("Couldn't be copied")
         self._failures = QGridLayout()
@@ -70,8 +68,7 @@ class DoneScreen(Screen):
         self._failures.setVerticalSpacing(theme.SPACE_1)
         self._failures.setColumnStretch(1, 1)
         self.failures_card.content.addLayout(self._failures)
-        self.body.addWidget(self.failures_card)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.failures_card)
 
         self.skips_card = Card("Skipped")
         self._skips = QGridLayout()
@@ -79,8 +76,7 @@ class DoneScreen(Screen):
         self._skips.setVerticalSpacing(theme.SPACE_1)
         self._skips.setColumnStretch(0, 1)
         self.skips_card.content.addLayout(self._skips)
-        self.body.addWidget(self.skips_card)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.skips_card)
 
         self.backup_card = Card("The iPhone backup on this PC")
         self.backup_text = label("", "body-muted", wrap=True)
@@ -89,7 +85,9 @@ class DoneScreen(Screen):
         styled(self.delete_backup, "link")
         self.delete_backup.clicked.connect(self.delete_backup_clicked)
         self.backup_card.content.addWidget(self.delete_backup, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.body.addWidget(self.backup_card)
+        sections.addWidget(self.backup_card)
+        self.where_card.setVisible(False)
+        self.body.addLayout(sections)
         self.finish_body()
 
         self.report_button = self.add_footer_button("Open full report", link=True)

@@ -248,8 +248,12 @@ def _media_html(message: Message, layout: ChatLayout, thumb: Callable[[Media], b
     href = _url("..", "media", layout.slug, name)
     size = f" · {format_size(media.size)}" if media.size else ""
     if message.kind in (Kind.AUDIO,):
+        hint = ""
+        if name.lower().endswith(".caf"):  # iMessage audio: phone browsers can't play it.
+            hint = ('<div class="note">Recorded on an iPhone: if it doesn\'t play here, '
+                    'open it with a media player such as VLC.</div>')
         return (f'<audio controls preload="none" src="{href}"></audio>'
-                f'<div><a class="file" href="{href}">{label}{size}</a></div>')
+                f'<div><a class="file" href="{href}">{label}{size}</a></div>{hint}')
     if message.kind in (Kind.VIDEO, Kind.GIF):
         return (f'<video controls preload="none" src="{href}"></video>'
                 f'<div><a class="file" href="{href}">{label}{size}</a></div>')
@@ -500,6 +504,6 @@ def _kind_for(media: Media) -> Kind:
         return Kind.IMAGE
     if ext in {".mp4", ".mov", ".3gp"}:
         return Kind.VIDEO
-    if ext in {".opus", ".m4a", ".aac", ".mp3", ".amr", ".ogg"}:
+    if ext in {".opus", ".m4a", ".aac", ".mp3", ".amr", ".ogg", ".caf", ".wav"}:
         return Kind.AUDIO
     return Kind.DOCUMENT

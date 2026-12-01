@@ -50,11 +50,22 @@ def parse_args(argv: list[str]):
     parser = argparse.ArgumentParser(prog="phonebridge", description="Move data from an iPhone "
                                      "to an Android phone.")
     add_arguments(parser)
+    parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
+    parser.add_argument("--self-test", nargs="?", const="", metavar="REPORT",
+                        help="Check this install without phones, write the result to REPORT "
+                             "(default: phonebridge-self-test.txt in the temp folder) and exit")
     args, _qt_args = parser.parse_known_args(argv[1:])
     return args
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = argv if argv is not None else sys.argv
+    args = parse_args(argv)
+    if args.self_test is not None:
+        from phonebridge import selftest
+
+        return selftest.run(args.self_test or None)
+
     from pathlib import Path
 
     from PySide6.QtCore import QUrl
@@ -70,14 +81,17 @@ def main(argv: list[str] | None = None) -> int:
     from phonebridge.ui.transfer_flow import TransferFlow, TransferHooks
     from phonebridge.ui.workers import AdbDownloader, DevicePoller
 
-    argv = argv if argv is not None else sys.argv
-    args = parse_args(argv)
     log_path = setup_logging()
     log.info("%s %s starting on %s", APP_NAME, __version__, sys.platform)
 
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
+    icon = Path(__file__).resolve().parent / "ui" / "assets" / "phonebridge.png"
+    if icon.is_file():
+        from PySide6.QtGui import QIcon
+
+        app.setWindowIcon(QIcon(str(icon)))
     theme.apply(app)
 
     demo = None
