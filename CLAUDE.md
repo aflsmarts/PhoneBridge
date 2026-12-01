@@ -61,6 +61,25 @@ Run `pytest` before calling a phase done. Keep README setup steps current. Real-
 behaviour (drivers, USB, trust prompts) can't be tested in CI; list what needs manual
 testing in the PR.
 
+## Later plan (not started)
+- Phases 6 and 7, after phase 5: Android to Android, and iPhone to iPhone.
+- **Version 2**, after that (owner's request, 2026-12-01):
+  1. **Device info tab** for both phones, read-only. It shows model, OS, storage and battery
+     level and charging state.
+     - iPhone battery health and cycle count come from the diagnostics service over USB. They
+       are estimates and can differ from Settings > Battery.
+     - Android battery comes from `dumpsys battery`. The cycle count only shows where the
+       phone exposes it (often Android 14+).
+     - Replaced or non-genuine parts can't be read reliably over USB from either phone. On
+       iPhone, show how to check Settings > General > About > Parts and Service History
+       instead of guessing.
+  2. **PC to iPhone file transfer.** Files go into apps that accept them (the same apps
+     Apple Devices lists under Files, such as VLC or Documents). This only adds files: it
+     never replaces or deletes. It can't add photos to the iPhone's Photos library, so for
+     that, point to Apple Devices sync or iCloud Photos.
+     - This is the one planned exception to "no writes to the iPhone". It needs its own
+       review before it is built.
+
 ## Minimum versions
 - Android 5.0 (API 21): the oldest Android current WhatsApp runs on.
 - WhatsApp's official iPhone to Android migration needs Android 12 (API 31) or newer and a
