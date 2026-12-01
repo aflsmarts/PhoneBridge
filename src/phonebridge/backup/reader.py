@@ -196,12 +196,14 @@ class EncryptedBackupReader(_BaseBackup):
     def close(self) -> None:
         try:
             self.manifest.close()
+            backup = getattr(self, "_backup", None)
+            if backup is not None:
+                # Closes the library's connection and removes its own temporary copy. This
+                # must come first: Windows can't delete a file sqlite still has open.
+                backup._cleanup()
         finally:
             # The decrypted index lists file names; don't leave it behind.
             self._cleanup_index()
-            backup = getattr(self, "_backup", None)
-            if backup is not None:
-                backup._cleanup()  # Removes the library's own temporary copy.
 
 
 def open_backup(folder: Path, password: str | None = None) -> PlainBackup | EncryptedBackupReader:

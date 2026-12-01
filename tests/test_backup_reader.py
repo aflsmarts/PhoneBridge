@@ -94,6 +94,9 @@ def fake_decrypt_lib(monkeypatch):
             Path(output_filename).write_bytes((self.folder / fid[:2] / fid).read_bytes())
 
         def _cleanup(self):
+            conn = getattr(self, "_temp_manifest_db_conn", None)
+            if conn is not None:
+                conn.close()  # Like the real library.
             self.cleaned = True
 
     package = types.ModuleType("iphone_backup_decrypt")
