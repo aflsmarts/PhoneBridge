@@ -1363,6 +1363,65 @@ def scenario_pc_cleanup_and_report(root: Path) -> ScenarioResult:
     return r
 
 
+def scenario_diagnostics(root: Path) -> ScenarioResult:
+    from datetime import datetime, timedelta
+
+    from phonebridge.services.charging import ChargingService
+    from phonebridge.services.device_info_service import DeviceInfoService, PhoneRef
+    from phonebridge.services.hardware_checks import HardwareChecks
+    from phonebridge.services.health_history import HealthHistory
+    from phonebridge.services.panic_analyser import PanicAnalyser
+
+    r = ScenarioResult("Toolkit: diagnostics", "Analyse iPhone panics, measure charging on "
+                       "both phones, run the Android hardware checks with the touch test, and "
+                       "build a battery history.")
+    iphone = SimulatedIPhone()
+    phone = SimulatedAndroid(root / "phone", serial="DIAG1")
+    adb = Adb("adb", runner=phone)
+    summary = PanicAnalyser(iphone).from_phone(iphone.udid)
+    finding = summary.findings[0]
+    r.check("The mic1 panic points to the charging-port flex, as a likelihood",
+            finding.likely and "charging-port flex" in (finding.part or "")
+            and finding.evidence == "Missing sensor(s): mic1")
+    r.check("Crash reports stay on the iPhone", len(iphone.crash_files) == 4
+            and iphone.writes == 0)
+
+    charging = ChargingService(lambda: adb, iphone)
+    android_ref = PhoneRef("android", phone.serial, "Pixel 6a")
+    r.check("Android charging current read in the right units",
+            charging.sample(android_ref).current_ma == 512)
+    phone.current_now = "850"  # Ambiguous units on some phones.
+    r.check("Unclear current shown as not available, not guessed",
+            charging.sample(android_ref).current_ma is None)
+    r.check("iPhone battery voltage read",
+            charging.sample(PhoneRef("iphone", iphone.udid, "iPhone")).voltage_mv == 3880)
+
+    hw = HardwareChecks(lambda: adb)
+    r.check("Sensors listed", len(hw.sensors(phone.serial)) == 3)
+    pictures = hw.save_colour_screens(phone.serial)
+    r.check("Colour pictures added to PhoneBridge's own folder only",
+            all("PhoneBridge colour test" in p for p in pictures)
+            and all("PhoneBridge colour test" in name for name in phone.files()))
+    hw.touch_test(phone.serial, True, user_confirmed=True)
+    hw.touch_test(phone.serial, False)
+    r.check("Touch test turns Pointer location off again",
+            phone.settings.get("pointer_location") == "0")
+
+    history = HealthHistory(root / "history")
+    info = DeviceInfoService(iphone, lambda: adb)
+    start = datetime(2026, 9, 1, 10, 0)
+    for week in range(4):
+        iphone.battery_health_percent = 90 - week
+        history.record(info.read(PhoneRef("iphone", iphone.udid, "iPhone")),
+                       start + timedelta(weeks=week))
+    snaps = history.load("iphone", iphone.udid)
+    r.check("History keeps one snapshot per visit, oldest first",
+            [s.health_percent for s in snaps] == [90, 89, 88, 87])
+    bad = [c for c in phone.shell_log if any(w in f" {c} " for w in DESTRUCTIVE_WORDS)]
+    r.check("Nothing deleted on the phone", not bad, "; ".join(bad))
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -1393,6 +1452,7 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_bloatware,
     scenario_troubleshooting,
     scenario_pc_cleanup_and_report,
+    scenario_diagnostics,
 ]
 
 

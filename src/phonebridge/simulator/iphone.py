@@ -243,18 +243,9 @@ def cached_library() -> list[SampleFile]:
 
 
 def simulated_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
-    """A plain one-colour PNG, made without Qt or Pillow."""
-    import struct
-    import zlib
+    from phonebridge.domain.png import solid_png
 
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return (struct.pack(">I", len(data)) + kind + data
-                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
-
-    row = b"\x00" + bytes(rgb) * width
-    return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b""))
+    return solid_png(width, height, rgb)
 
 
 # --- Backup backend ---------------------------------------------------------------------
@@ -407,6 +398,17 @@ class SimulatedIPhone:
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return len(lines)
 
+    async def syslog_stream(self, udid: str):
+        import asyncio
+
+        n = 0
+        while self.connected:
+            n += 1
+            process = ("SpringBoard[58]", "backboardd[71]", "locationd[90]")[n % 3]
+            yield f"Nov 30 10:{n // 60 % 60:02d}:{n % 60:02d} iPhone {process} <Notice>: line {n}"
+            await asyncio.sleep(0.02)
+        raise ConnectionTerminatedError("Simulated: iPhone unplugged")
+
     screenshots_available: bool = True  # False: no developer image / Developer Mode.
 
     async def screenshot(self, udid: str) -> bytes:
@@ -493,6 +495,9 @@ class IPhoneHub:
 
     async def screenshot(self, udid: str) -> bytes:
         return await self._phone(udid).screenshot(udid)
+
+    def syslog_stream(self, udid: str):
+        return self._phone(udid).syslog_stream(udid)
 
 
 NEW_IPHONE_UDID = "00008120-SIMULATEDNEW1"

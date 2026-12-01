@@ -96,6 +96,15 @@ def package_change_command(action: str, package: str) -> str:
     return PACKAGE_CHANGES[action].format(package=package)
 
 
+# The one setting PhoneBridge may change (Version 2, item 7: the touch test), on and off
+# again, only through :meth:`Adb.set_pointer_location` after the user confirms.
+POINTER_LOCATION = "settings put system pointer_location {value}"
+
+
+def is_allowed_setting_change(command: str) -> bool:
+    return command in (POINTER_LOCATION.format(value=0), POINTER_LOCATION.format(value=1))
+
+
 def is_allowed_package_change(command: str) -> bool:
     """True only for one of :data:`PACKAGE_CHANGES`, exactly, with a valid package name."""
     words = command.split(" ")
@@ -150,6 +159,8 @@ def check_shell_command_is_safe(command: str) -> None:
             raise UnsafeCommandError(f"Refusing to run package command: {command!r}")
         if program == "content" and len(words) > 1 and words[1] in {"delete", "update", "insert"}:
             raise UnsafeCommandError(f"Refusing to change content providers: {command!r}")
+        if program == "settings" and len(words) > 1 and words[1] in {"put", "delete", "reset"}:
+            raise UnsafeCommandError(f"Refusing to change phone settings: {command!r}")
         if program == "logcat" and any(w in {"-c", "--clear", "-C"} for w in words[1:]):
             raise UnsafeCommandError(f"Refusing to clear the phone's logs: {command!r}")
         if program == "find" and any(w in {"-delete", "-exec", "-execdir", "-ok"} for w in words):
@@ -305,6 +316,15 @@ class Adb:
         command = package_change_command(action, package)
         log.info("Package change on %s: %s", serial, command)
         return self.run("shell", command, serial=serial, timeout=60)
+
+    def set_pointer_location(self, serial: str, on: bool, *, user_confirmed: bool) -> RunResult:
+        """Turns Android's "Pointer location" developer overlay on or off for the touch
+        test. Turning it on needs confirmation; turning it off never does."""
+        if on and not user_confirmed:
+            raise PermissionError("Turning on Pointer location needs the user's confirmation")
+        command = POINTER_LOCATION.format(value=1 if on else 0)
+        log.info("Pointer location %s on %s", "on" if on else "off", serial)
+        return self.run("shell", command, serial=serial, timeout=20)
 
     REBOOT_MODES = frozenset({"recovery", "bootloader"})
 

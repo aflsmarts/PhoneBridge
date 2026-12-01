@@ -432,8 +432,28 @@ def main(argv: list[str] | None = None) -> int:
         recovery, adb_available=lambda: adb_provider() is not None,
         check_again=poller.poll_now, confirm=confirm)
     poller.snapshot.connect(doctor_flow.show_snapshot)
+    from phonebridge.services.charging import ChargingService
+    from phonebridge.services.hardware_checks import HardwareChecks
+    from phonebridge.services.health_history import HealthHistory
+    from phonebridge.services.panic_analyser import PanicAnalyser
+    from phonebridge.ui.toolkit.diagnostics import DiagnosticsFlow, DiagnosticsPanel
+
+    diag_panel = DiagnosticsPanel()
+    toolkit.add_tool(diag_panel, "Diagnostics")
+
+    def choose_save(name: str) -> Path | None:
+        chosen, _filter = QFileDialog.getSaveFileName(
+            window, "Save", str(Path.home() / "Documents" / name), "Text files (*.txt)")
+        return Path(chosen) if chosen else None
+
+    history_dir = (demo.root if demo else app_data_dir()) / "history"
+    diag_flow = DiagnosticsFlow(
+        diag_panel, PanicAnalyser(diagnostics_backend), diagnostics_backend,
+        ChargingService(adb_provider, info_backend), HardwareChecks(adb_provider),
+        DeviceInfoService(info_backend, adb_provider), HealthHistory(history_dir), confirm,
+        choose_folder=choose_folder, choose_save=choose_save)
     tools = (info_flow, files_flow, android_files_flow, apps_flow, backups_flow, bloat_flow,
-             trouble_flow, screen_flow)
+             trouble_flow, screen_flow, diag_flow)
     for tool in tools[2:]:
         toolkit.phone_changed.connect(tool.show_phone)
         toolkit.refresh_clicked.connect(tool.refresh)
@@ -444,7 +464,7 @@ def main(argv: list[str] | None = None) -> int:
     def can_close() -> bool:
         if (files_flow.busy or android_files_flow.busy or backups_flow.busy
                 or bloat_flow.busy or trouble_flow.busy or doctor_flow.busy
-                or cleanup_flow.busy) and not confirm(
+                or cleanup_flow.busy or diag_flow.busy) and not confirm(
                 "Stop copying files and quit?",
                 "Files already copied are safe. An unfinished file carries on next time."):
             return False

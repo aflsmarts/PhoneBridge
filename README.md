@@ -11,8 +11,8 @@ either phone.
 > iPhone backs up the old iPhone and guides Quick Start, or restores the backup onto a new
 > iPhone that isn't set up yet. There is a Windows installer. Version 2 (the phone toolkit)
 > is under way: Device info, Files on iPhone, Files on Android, Apps, Backups,
-> Preinstalled apps (Android), Troubleshoot, Connection doctor, Screen and PC clean-up are
-> in.
+> Preinstalled apps (Android), Troubleshoot, Connection doctor, Screen, PC clean-up and
+> Diagnostics are in.
 
 ## Installing on Windows
 
@@ -349,6 +349,31 @@ Works on copies on the PC, never on a phone.
   including fields PhoneBridge doesn't know. It writes `<name> (cleaned).vcf` next to the
   original, which isn't changed.
 
+### Diagnostics
+
+- **Panic analyser (iPhone):** copies the crash reports (they stay on the phone) and reads
+  each `panic-full` file. Known patterns are matched, for example `Missing sensor(s): mic1`
+  (charging-port flex), `Prs0` (barometer), `TG0B` (battery), thermalmonitord timeouts,
+  NAND, baseband and AOP entries. *Limit:* a match is a strong hint, not proof, so each one
+  says "Likely" or "Possible" with the line it's based on. "Analyse a folder on the PC"
+  works on reports copied earlier.
+- **Live system log (iPhone):** streams the iPhone's syslog over USB (no Developer Mode
+  needed), with a filter and Save. Same privacy warning as the other logs.
+- **Charging, cable and port:** iPhone current, voltage and the charger it reports (from
+  AppleSmartBattery); Android `dumpsys battery` plus `current_now` / `voltage_now` where
+  shown. *Limits:* plugged into the PC it measures the PC's port and the cable, not a wall
+  charger; fast charging only shows as the reported wattage; a current in unclear units is
+  shown as "not available on this phone" instead of a wrong number; USB link speed isn't
+  shown because Windows can't read it reliably.
+- **Hardware check:** Android sensor list and latest readings, a vibration test, full-screen
+  colour pictures added to a "PhoneBridge colour test" album (add-only), and a touch test
+  that turns on "Pointer location" only after you confirm and turns it off again when you
+  stop or leave the phone. iPhone (and the speaker, mic and camera on both) is a guided
+  checklist with Works / Problem ticks you can save.
+- **Battery and storage over time:** a snapshot per phone is saved on the PC each time you
+  look at it in the toolkit (at most every 10 minutes) and charted: battery health, charge
+  and free storage, each in its own chart, with a table view.
+
 ## Setting up a Windows PC to run it from source
 
 1. **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/windows/).
@@ -535,6 +560,10 @@ contacts and gallery apps. Before a release, test these on real devices:
   on iOS 15/16 with the developer image and on iOS 17/18 (expected to fail without a
   tunnel, which should show the "may not work" message). The PDF report opening in Edge and
   Acrobat. Contacts cleanup on exports from iCloud, Google Contacts and Samsung.
+- Diagnostics: real panic-full files from iPhones with a faulty charging flex and battery;
+  AppleSmartBattery `InstantAmperage` / `AdapterDetails` on iOS 16 to 18; `current_now`
+  units on Samsung, Xiaomi and Pixel; `dumpsys sensorservice` on Android 8 to 15; `cmd
+  vibrator` / `vibrator_manager`; Pointer location on and off on Samsung.
 - The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
   and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and

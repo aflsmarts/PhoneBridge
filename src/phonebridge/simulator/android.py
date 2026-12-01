@@ -19,6 +19,7 @@ from phonebridge.devices.adb import (
     RunResult,
     check_shell_command_is_safe,
     is_allowed_package_change,
+    is_allowed_setting_change,
 )
 
 SDCARD = "/sdcard"
@@ -71,6 +72,9 @@ class SimulatedAndroid:
     crash_entries: list[tuple[str, str]] = field(default_factory=lambda: [
         ("data_app_crash", "com.spotify.music")] * 4 + [("data_app_anr", "com.whatsapp")])
     reboots: list[str] = field(default_factory=list)
+    settings: dict[str, str] = field(default_factory=dict)
+    vibrations: int = 0
+    current_now: str | None = "-512000"  # µA; None: the phone hides it.
     adb_restarts: int = 0
     installs: list[list[str]] = field(default_factory=list)
     screenshots: int = 0
@@ -143,6 +147,10 @@ class SimulatedAndroid:
             return self._install([Path(a) for a in args[1:]])
         if args[:1] == ["shell"]:
             command = args[1]
+            if is_allowed_setting_change(command):  # The touch test's exception.
+                self.shell_log.append(command)
+                self.settings["pointer_location"] = command[-1]
+                return RunResult(0, "", "")
             if is_allowed_package_change(command):  # The bloatware remover's exception.
                 self.shell_log.append(command)
                 return self._package_change(command.split(" "))
@@ -346,6 +354,30 @@ class SimulatedAndroid:
                     "com.android.chrome": 10012}
             return RunResult(0, "".join(f"package:{p} uid:{uids.get(p, 10500 + i)}\n"
                                         for i, (p, _v, _s) in enumerate(self.packages)), "")
+        if program == "dumpsys" and words[1:2] == ["sensorservice"]:
+            return RunResult(0, "Sensor Device:\nTotal 3 h/w sensors, 3 running\n"
+                                "Sensor List:\n"
+                                "0x0000000b) LSM6DSO Accelerometer | STMicro | ver: 1 | type: "
+                                "android.sensor.accelerometer(1) | perm: n/a | flags: 0x0\n"
+                                "0x0000000c) TMD3702 Proximity | AMS | ver: 1 | type: "
+                                "android.sensor.proximity(8) | perm: n/a | flags: 0x3\n"
+                                "0x0000000d) TMD3702 Light | AMS | ver: 1 | type: "
+                                "android.sensor.light(5) | perm: n/a | flags: 0x2\n"
+                                "Recent Sensor events:\n"
+                                "LSM6DSO Accelerometer: last 2 events\n"
+                                "\t 1 (ts=1.2, wall=10:00:00.100) 0.12, 9.79, 0.31, \n"
+                                "\t 2 (ts=1.3, wall=10:00:00.200) 0.11, 9.80, 0.30, \n"
+                                "TMD3702 Light: last 1 events\n"
+                                "\t 1 (ts=1.4, wall=10:00:00.300) 212.00, \n", "")
+        if program == "cmd" and words[1:2] in (["vibrator"], ["vibrator_manager"]):
+            self.vibrations += 1
+            return RunResult(0, "", "")
+        if program == "cat" and words[-1].endswith(("/current_now", "/voltage_now")):
+            if words[-1].endswith("current_now"):
+                if self.current_now is None:
+                    return RunResult(1, "", "Permission denied")
+                return RunResult(0, self.current_now + "\n", "")
+            return RunResult(0, "4012000\n", "")
         if program == "logcat":
             assert "-d" in words, "logcat must only be dumped"
             return RunResult(0, "--------- beginning of main\n"
