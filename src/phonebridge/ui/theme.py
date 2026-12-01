@@ -139,6 +139,12 @@ QLabel[class="step"] {{ color: {p.text_subtle}; padding: 8px 12px; border-radius
 QLabel[class="step"][state="active"] {{ color: {p.text}; background: {p.surface};
     font-weight: 600; border: 1px solid {p.border}; }}
 QLabel[class="step"][state="done"] {{ color: {p.text_muted}; }}
+QPushButton[class="nav"] {{ text-align: left; padding: 8px 12px; border: none;
+    border-radius: {RADIUS_SM}px; background: transparent; color: {p.text_muted}; font-weight: 600; }}
+QPushButton[class="nav"]:hover {{ background: {p.surface}; }}
+QPushButton[class="nav"]:checked {{ background: {p.accent}; color: {p.accent_text}; }}
+QLabel[class="section-label"] {{ color: {p.text_subtle}; font-size: 11px; font-weight: 600;
+    letter-spacing: 1px; padding: 0 12px; }}
 
 /* Typography */
 QLabel[class="h1"] {{ font-size: 26px; font-weight: 700; }}

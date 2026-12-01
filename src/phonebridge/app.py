@@ -102,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         monitor = demo.monitor()
         backup_backend = demo.iphone
         restore_backend = demo.iphone
+        info_backend = demo.iphone
         work_dir = demo.work_dir
         adb_provider = lambda: demo.adb  # noqa: E731
     else:
@@ -111,6 +112,9 @@ def main(argv: list[str] | None = None) -> int:
         from phonebridge.devices.iphone_restore import PyMobileDeviceRestoreBackend
 
         restore_backend = PyMobileDeviceRestoreBackend()
+        from phonebridge.devices.iphone_info import PyMobileDeviceInfoBackend
+
+        info_backend = PyMobileDeviceInfoBackend()
         work_dir = default_work_dir()
 
     window = MainWindow(log_path=str(log_path))
@@ -274,6 +278,18 @@ def main(argv: list[str] | None = None) -> int:
     android_start.failed.connect(on_old_phone_failed)
     window.connect_screen.continue_clicked.connect(go_on_from_connect)
 
+    from phonebridge.services.device_info_service import DeviceInfoService
+    from phonebridge.ui.toolkit.device_info import DeviceInfoFlow, DeviceInfoPanel
+
+    toolkit = window.toolkit_screen
+    info_panel = DeviceInfoPanel()
+    toolkit.add_tool(info_panel, "Device info")
+    info_flow = DeviceInfoFlow(info_panel, DeviceInfoService(info_backend, adb_provider))
+    toolkit.phone_changed.connect(info_flow.show_phone)
+    toolkit.refresh_clicked.connect(info_flow.refresh)
+    if toolkit.phone is not None:
+        info_flow.show_phone(toolkit.phone)
+
     def can_close() -> bool:
         if move_flow.busy:
             return confirm("Stop restoring and quit?",
@@ -290,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
         poller.shutdown()
         transfer_flow.close()
         move_flow.close()
+        info_flow.wait()
         backup_flow.close()
         if demo is not None:
             demo.cleanup()

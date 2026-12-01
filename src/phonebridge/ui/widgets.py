@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -186,6 +187,7 @@ class GuidanceBanner(QFrame):
         repolish(self)
         self.title.setText(guidance.title)
         self.message.setText(guidance.message)
+        self.message.setVisible(bool(guidance.message))
         while self._steps.count():
             item = self._steps.takeAt(0)
             if item.widget():
@@ -278,8 +280,14 @@ class DeviceCard(QFrame):
         self.setAccessibleDescription(f"{title}. {status}.")
 
 
+MODE_MOVE = "move"
+MODE_TOOLKIT = "toolkit"
+
+
 class StepSidebar(QFrame):
-    """The left-hand list of wizard steps."""
+    """The left-hand list of wizard steps, below a switch between moving and the toolkit."""
+
+    mode_changed = Signal(str)  # MODE_MOVE or MODE_TOOLKIT
 
     def __init__(self, steps: list[str], parent: QWidget | None = None):
         super().__init__(parent)
@@ -294,7 +302,22 @@ class StepSidebar(QFrame):
         tagline.setObjectName("BrandTagline")
         layout.addWidget(brand)
         layout.addWidget(tagline)
-        layout.addSpacing(theme.SPACE_6)
+        layout.addSpacing(theme.SPACE_5)
+        self.mode_buttons: dict[str, QPushButton] = {}
+        group = QButtonGroup(self)
+        for mode, text in ((MODE_MOVE, "Move to a new phone"), (MODE_TOOLKIT, "Phone toolkit")):
+            button = QPushButton(text)
+            button.setCheckable(True)
+            styled(button, "nav")
+            button.clicked.connect(lambda _c=False, m=mode: self.set_mode(m, emit=True))
+            group.addButton(button)
+            self.mode_buttons[mode] = button
+            layout.addWidget(button)
+        self.mode_buttons[MODE_MOVE].setChecked(True)
+        self.mode = MODE_MOVE
+        layout.addSpacing(theme.SPACE_4)
+        self.steps_label = label("STEPS", "section-label")
+        layout.addWidget(self.steps_label)
         self._labels: list[QLabel] = []
         for number, name in enumerate(steps, start=1):
             step = QLabel(f"{number}   {name}")
@@ -312,8 +335,18 @@ class StepSidebar(QFrame):
 
     def set_step_count(self, count: int) -> None:
         """Show only the first ``count`` steps (iPhone to iPhone has fewer)."""
+        self._step_count = count
         for i, step in enumerate(self._labels):
-            step.setVisible(i < count)
+            step.setVisible(i < count and self.mode == MODE_MOVE)
+
+    def set_mode(self, mode: str, emit: bool = False) -> None:
+        """The steps only make sense while moving; the toolkit has its own tabs."""
+        self.mode = mode
+        self.mode_buttons[mode].setChecked(True)
+        self.steps_label.setVisible(mode == MODE_MOVE)
+        self.set_step_count(getattr(self, "_step_count", len(self._labels)))
+        if emit:
+            self.mode_changed.emit(mode)
 
     def set_current(self, index: int) -> None:
         for i, step in enumerate(self._labels):

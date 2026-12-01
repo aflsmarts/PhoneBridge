@@ -967,6 +967,51 @@ def scenario_iphone_restore_cable_pull(root: Path) -> ScenarioResult:
     return r
 
 
+# --- Version 2: phone toolkit --------------------------------------------------------------
+
+
+def scenario_device_info(root: Path) -> ScenarioResult:
+    from phonebridge.services.device_info_service import DeviceInfoService, phones_in
+    from phonebridge.ui.device_info_presenter import NOT_AVAILABLE, sections
+
+    r = ScenarioResult("Toolkit: device info", "Model, software, storage and battery health "
+                       "for an iPhone, a new Android phone and an older one that doesn't "
+                       "report charge cycles. Read-only.")
+    sim = Sim(root)
+    old = SimulatedAndroid(root / "old-android", serial="SIMOLD10", sdk=29, release="10",
+                           battery_cycles=None)
+    from phonebridge.simulator.android import UsbHub
+
+    sim.adb = Adb("adb", runner=UsbHub(sim.android, old))
+    service = DeviceInfoService(sim.iphone, lambda: sim.adb)
+    phones = phones_in(sim.monitor().poll())
+    r.check("Every ready phone is offered", [p.kind for p in phones] == ["iphone", "android",
+                                                                         "android"])
+    infos = {p.id: service.read(p) for p in phones}
+    iphone = infos[sim.iphone.udid]
+    r.check("iPhone: model, iOS, storage and battery health (estimate)",
+            iphone.model == "iPhone 13" and iphone.os_version == "18.1"
+            and iphone.storage.total_bytes and iphone.battery.health_percent == 86
+            and iphone.battery.cycle_count == 538)
+    r.check("iPhone: says where to check replaced parts instead of guessing",
+            any("Parts and Service History" in n for n in iphone.notes))
+    new = infos[sim.android.serial]
+    r.check("Android 14: charge, cycle count and health",
+            new.battery.level_percent == 76 and new.battery.cycle_count == 412
+            and new.battery.health_percent == 88)
+    older = infos["SIMOLD10"]
+    rows = dict(next(s for s in sections(older) if s.title == "Battery").rows)
+    r.check("Android 10: missing cycle count shown as not available, not guessed",
+            older.battery.cycle_count is None and rows["Charge cycles"] == NOT_AVAILABLE)
+    r.check("Serial numbers are hidden unless the user asks",
+            all("Hidden" in dict(sections(i)[0].rows)["Serial number"] for i in infos.values()))
+    bad = [c for c in sim.android.shell_log + old.shell_log
+           if c.split()[0] not in {"getprop", "dumpsys", "cat", "df"}]
+    r.check("Only read commands were sent (getprop, dumpsys, cat, df)", not bad, "; ".join(bad))
+    _no_destructive_commands(sim, r)
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -990,6 +1035,7 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_iphone_to_iphone,
     scenario_iphone_restore_refused,
     scenario_iphone_restore_cable_pull,
+    scenario_device_info,
 ]
 
 
