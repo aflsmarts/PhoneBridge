@@ -79,6 +79,19 @@ testing in the PR.
      that, point to Apple Devices sync or iCloud Photos.
      - This is the one planned exception to "no writes to the iPhone". It needs its own
        review before it is built.
+  3. **All-in-one phone toolkit** (owner said yes, 2026-12-01). It has its own original
+     design and must not copy another product's look, names or layout. It brings together:
+     - device info and battery health (item 1)
+     - two-way file management for both phones, add-only on the iPhone (item 2)
+     - backups and restore-free browsing of backups (iPhone backups exist; add Android
+       app-data-free backups of media and files)
+     - lists of installed apps, read-only
+  - **Out of scope:**
+    - Genuine-parts verification: there are no factory records to check against. Only
+      what the phone itself reports is shown.
+    - Firmware flashing and jailbreaking.
+    - Anything that deletes or changes data without an explicit, confirmed user action
+      and its own review.
 
 ## Minimum versions
 - Android 5.0 (API 21): the oldest Android current WhatsApp runs on.
