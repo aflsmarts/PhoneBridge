@@ -48,6 +48,7 @@ class DeviceInfo:
     os_version: str | None = None
     build: str | None = None
     serial_number: str | None = None
+    imei: str | None = None  # Only where the phone shares it over USB (iPhone does).
     storage: StorageInfo = field(default_factory=StorageInfo)
     battery: BatteryInfo = field(default_factory=BatteryInfo)
     notes: tuple[str, ...] = ()  # Plain statements of what can't be read over USB.

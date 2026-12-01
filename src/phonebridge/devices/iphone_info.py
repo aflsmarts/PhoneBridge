@@ -77,6 +77,7 @@ def iphone_info_from(udid: str, raw: IPhoneRaw) -> DeviceInfo:
         model_number=f"{model_number}{region or ''}" if model_number else None,
         os_name="iOS", os_version=values.get("ProductVersion"), build=values.get("BuildVersion"),
         serial_number=values.get("SerialNumber"),
+        imei=values.get("InternationalMobileEquipmentIdentity"),
         storage=StorageInfo(total, free), battery=battery_from(raw.battery, raw.power),
         notes=IPHONE_NOTES)
 

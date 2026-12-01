@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QHBoxLayout,
     QPushButton,
     QSpinBox,
@@ -255,6 +256,23 @@ class TroubleshootPanel(QWidget):
         self.logs_card.content.addWidget(self.logs_status)
         layout.addWidget(self.logs_card)
 
+        self.report_card = Card("Diagnostics report (PDF)")
+        self.report_card.content.addWidget(label(
+            "One PDF with the phone's details, battery, storage and the issues found, for a "
+            "repair shop or a buyer.", "body", wrap=True))
+        row = QHBoxLayout()
+        self.report_button = QPushButton("Save a report…")
+        row.addWidget(self.report_button)
+        self.include_ids = QCheckBox("Include the serial number and IMEI")
+        self.include_ids.setToolTip("They identify this phone. Leave this off unless the "
+                                    "person you're sending it to needs them.")
+        row.addWidget(self.include_ids)
+        row.addStretch(1)
+        self.report_card.content.addLayout(row)
+        self.report_status = label("", "body-muted", wrap=True)
+        self.report_card.content.addWidget(self.report_status)
+        layout.addWidget(self.report_card)
+
         self.recovery_card = Card("Restart into a recovery mode (Android)")
         self.recovery_card.content.addWidget(label(
             "For when the phone misbehaves. These only restart the phone; PhoneBridge never "
@@ -319,7 +337,8 @@ class TroubleshootPanel(QWidget):
 class TroubleshootFlow(QObject):
     def __init__(self, panel: TroubleshootPanel, health: HealthCheckService, logs: LogsService,
                  recovery: RecoveryHelpers, confirm: Callable[[str, str], bool],
-                 open_path: Callable[[Path], None] = lambda _p: None):
+                 open_path: Callable[[Path], None] = lambda _p: None,
+                 choose_pdf: Callable[[str], Path | None] = lambda _n: None):
         super().__init__(panel)
         self.panel = panel
         self.health = health
@@ -329,8 +348,11 @@ class TroubleshootFlow(QObject):
         self.open_path = open_path
         self.phone: PhoneRef | None = None
         self.last_logs: LogsResult | None = None
+        self.choose_pdf = choose_pdf
         self.runner = _Runner(self, lambda: [panel.health_button, panel.logs_button,
+                                             panel.report_button,
                                              *panel.recovery_buttons.values()])
+        panel.report_button.clicked.connect(self.save_report)
         panel.health_button.clicked.connect(self.run_health)
         panel.logs_button.clicked.connect(self.save_logs)
         panel.open_logs_button.clicked.connect(
@@ -347,6 +369,8 @@ class TroubleshootFlow(QObject):
         self.panel.show_health(None)
         self.panel.result.show_guidance(None)
         self.panel.logs_status.setText("")
+        self.panel.report_status.setText("")
+        self.panel.include_ids.setChecked(False)
         self.panel.open_logs_button.setVisible(False)
         if phone is not None:
             self.panel.for_kind(phone.kind)
@@ -393,6 +417,41 @@ class TroubleshootFlow(QObject):
         parts.append("Check them before you share them.")
         self.panel.logs_status.setText(" ".join(parts))
         self.panel.open_logs_button.setVisible(True)
+
+    def save_report(self) -> None:
+        phone = self.phone
+        if phone is None or self.runner.busy:
+            return
+        safe = "".join(c for c in phone.label if c.isalnum() or c in " -_").strip() or "Phone"
+        path = self.choose_pdf(f"{safe} diagnostics.pdf")
+        if path is None:
+            return
+        include_ids = self.panel.include_ids.isChecked()
+        self.panel.result.show_guidance(None)
+        self.panel.report_status.setText("Checking the phone for the report…")
+        self.runner.run(lambda: self.health.check(phone),
+                        lambda report: self._write_report(report, path, include_ids),
+                        self._report_failed)
+
+    def _report_failed(self, exc: Exception) -> None:
+        self.panel.report_status.setText("")
+        self._failed(exc)
+
+    def _write_report(self, report: HealthReport, path: Path, include_ids: bool) -> None:
+        from phonebridge.services.diagnostics_report import build_report_html
+        from phonebridge.ui.toolkit.pdf import write_pdf
+
+        self.panel.show_health(report)
+        try:
+            write_pdf(build_report_html(report, include_ids), path)
+        except OSError as exc:
+            self.panel.report_status.setText("")
+            self.panel.result.show_guidance(Guidance("Couldn't save the report", str(exc)))
+            return
+        self.panel.report_status.setText(
+            f"Saved {path.name}" + (" (with serial number and IMEI)." if include_ids else
+                                     " (serial number and IMEI left out)."))
+        self.last_report = path
 
     def restart_into(self, mode: str) -> None:
         phone = self.phone
