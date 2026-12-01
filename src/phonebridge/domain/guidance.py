@@ -17,6 +17,7 @@ class Guidance:
     message: str
     steps: tuple[str, ...] = field(default_factory=tuple)
     link: str | None = None
+    link_text: str | None = None
 
     def as_text(self) -> str:
         lines = [self.message]
@@ -51,6 +52,7 @@ APPLE_DRIVER_MISSING = Guidance(
         "Click \"Check again\" in PhoneBridge.",
     ),
     link="https://apps.microsoft.com/detail/9np83lwlpz9k",
+    link_text="Get Apple Devices from the Microsoft Store",
 )
 
 APPLE_DRIVER_NOT_RUNNING = Guidance(

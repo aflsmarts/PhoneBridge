@@ -77,8 +77,6 @@ def iphone_card(snapshot: DeviceSnapshot) -> CardModel:
         )
     status, tone, trust = _IPHONE_STATUS[phone.status]
     details = [("Model", phone.display_model)]
-    if phone.name:
-        details.insert(0, ("Name", phone.name))
     details += [("iOS", phone.ios_version or "Unknown"), ("Trust", trust)]
     guidance = problem
     if phone.status is IPhoneStatus.ERROR:
@@ -119,11 +117,12 @@ def android_card(snapshot: DeviceSnapshot) -> CardModel:
         )
     status, tone = _ANDROID_STATUS[phone.status]
     version = f"Android {phone.android_version}" if phone.android_version else "Unknown"
-    details = [
-        ("Model", phone.display_model),
-        ("Version", version),
-        ("USB debugging", "On" if phone.status is AndroidStatus.READY else "Waiting for you to allow"),
-    ]
+    details = [("Model", phone.display_model)]
+    if phone.android_version:  # Unknown until the phone allows USB debugging.
+        details.append(("Version", version))
+    details.append(
+        ("USB debugging", "On" if phone.status is AndroidStatus.READY else "Waiting for you to allow")
+    )
     if phone.sdk is not None:
         details.append(("WhatsApp", _yes_no(phone.supports_whatsapp, "Supported", "Not supported")))
         details.append((

@@ -137,7 +137,12 @@ class GuidanceBanner(QFrame):
         for number, step in enumerate(guidance.steps, start=1):
             self._steps.addWidget(label(f"{number}.  {step}", "banner-step", wrap=True))
         if guidance.link:
-            link = label(f'<a href="{guidance.link}">{guidance.link}</a>', "banner-step")
+            accent = theme.current().accent
+            link = label(
+                f'<a style="color:{accent}; text-decoration:none" href="{guidance.link}">'
+                f"{guidance.link_text or 'Open link'} ↗</a>",
+                "banner-step",
+            )
             link.setOpenExternalLinks(True)
             link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
             self._steps.addWidget(link)
@@ -168,10 +173,13 @@ class DeviceCard(QFrame):
         titles.setSpacing(2)
         titles.addWidget(label(role.upper(), "overline"))
         self.title = label("Looking for your phone…", "h2", wrap=True)
+        self.title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         titles.addWidget(self.title)
+        titles.addSpacing(theme.SPACE_1)
         self.pill = StatusPill("Searching", Tone.NEUTRAL)
-        titles.addWidget(self.pill)
-        header.addWidget(self.glyph, alignment=Qt.AlignmentFlag.AlignTop)
+        titles.addWidget(self.pill, alignment=Qt.AlignmentFlag.AlignLeft)
+        titles.addStretch(1)
+        header.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignTop)
         header.addLayout(titles, 1)
         outer.addLayout(header)
 
@@ -185,7 +193,6 @@ class DeviceCard(QFrame):
         self.banner = GuidanceBanner()
         self.banner.action_clicked.connect(self.action_clicked)
         outer.addWidget(self.banner)
-        outer.addStretch(1)
 
     def set_state(
         self,

@@ -71,7 +71,8 @@ class ConnectScreen(QWidget):
         cards.addWidget(self.iphone_card, 1)
         cards.addWidget(arrow)
         cards.addWidget(self.android_card, 1)
-        content.addLayout(cards, 1)
+        content.addLayout(cards)
+        content.addStretch(1)
 
         self.download_progress = QProgressBar()
         self.download_progress.setVisible(False)
@@ -90,6 +91,9 @@ class ConnectScreen(QWidget):
         styled(self.continue_button, "primary")
         self.continue_button.setEnabled(False)
         self.continue_button.clicked.connect(self.continue_clicked)
+        for button in (self.check_button, self.continue_button):
+            # Keyboard focus only, so a mouse click doesn't leave a focus ring behind.
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         bar.addWidget(self.footer_text, 1)
         bar.addWidget(self.check_button)
         bar.addWidget(self.continue_button)
@@ -140,6 +144,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.sidebar)
         layout.addWidget(self.stack, 1)
         self.setCentralWidget(root)
+        root.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        root.setFocus()
 
         self.connect_screen.continue_clicked.connect(self._on_continue)
         self._on_close = None

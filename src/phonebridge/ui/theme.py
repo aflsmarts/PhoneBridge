@@ -101,7 +101,7 @@ def build_stylesheet(p: Palette) -> str:
     for tone, (fg, soft) in p.tones.items():
         tone_rules.append(
             f"""
-QLabel[class="pill"][tone="{tone.value}"] {{ color: {fg}; background: {soft}; }}
+QLabel[class="pill"][tone="{tone.value}"] {{ color: {fg}; background: {soft}; border: 1px solid {soft}; }}
 QFrame[class="banner"][tone="{tone.value}"] {{ background: {soft}; border: 1px solid {soft}; }}
 QFrame[class="banner"][tone="{tone.value}"] QLabel[class="banner-title"] {{ color: {fg}; }}
 """

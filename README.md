@@ -7,6 +7,10 @@ files to the Android phone. It never deletes anything on either phone.
 > **Status:** Phase 1 of 5 (project structure and device detection). Backup and transfer
 > arrive in later phases.
 
+![Both phones ready](docs/screenshots/4-ready-light.png)
+
+![Waiting for Trust and USB debugging, dark mode](docs/screenshots/3-trust-and-allow-dark.png)
+
 ## What works today
 
 - Detects a connected iPhone and shows its name, model, iOS version and whether it trusts
