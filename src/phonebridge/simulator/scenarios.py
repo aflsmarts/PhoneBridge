@@ -595,6 +595,126 @@ def scenario_whatsapp_guide(root: Path) -> ScenarioResult:
     return r
 
 
+def _everything(sdk: int = 34) -> Selection:
+    return Selection(frozenset(Category), PhotoOptions.defaults_for(sdk))
+
+
+ALLOWED_ROOTS = ("/sdcard/DCIM/FromiPhone/", "/sdcard/Download/PhoneBridge/",
+                 "/sdcard/Messages-Archive/", "/sdcard/WhatsApp-Archive/",
+                 "/sdcard/Recordings/From iPhone/", "/sdcard/Documents/iPhone Notes/",
+                 "/sdcard/Documents/From iPhone/")
+
+
+def scenario_everything(root: Path) -> ScenarioResult:
+    from phonebridge.simulator import apple_apps
+    from phonebridge.simulator.whatsapp import SECRET_TEXT
+
+    r = ScenarioResult("Every category at once", "Photos, contacts, calendar, texts and "
+                       "iMessages, WhatsApp, voice memos, notes and Files documents from an "
+                       "encrypted backup, in one run.")
+    capture = _LogCapture()
+    logger = logging.getLogger("phonebridge")
+    logger.addHandler(capture)
+    previous_level = logger.level
+    logger.setLevel(logging.DEBUG)
+    try:
+        sim = Sim(root, encrypted=True)
+        sim.backup()
+        opened = sim.open(SIM_PASSWORD)
+        plan, outcome = sim.transfer(opened, _everything())
+    finally:
+        logger.removeHandler(capture)
+        logger.setLevel(previous_level)
+    report = outcome.report
+    r.check("Every item copied and checked", len(report.copied) == len(plan.items)
+            and not report.failed, f"{len(report.copied)}/{len(plan.items)}, failed: "
+            f"{[(f.label, f.reason) for f in report.failed]}")
+    copied = {x.category for x in report.copied}
+    r.check("All 8 categories reached the phone", copied == set(Category),
+            ", ".join(sorted(c.value for c in set(Category) - copied)))
+    files = sim.android.files()
+    stray = [p for p in files if not p.startswith(ALLOWED_ROOTS)]
+    r.check("Nothing written outside PhoneBridge's own folders", not stray, ", ".join(stray))
+
+    ics = files.get("/sdcard/Download/PhoneBridge/iPhone calendar.ics", b"").decode()
+    r.check("Calendar: 6 events, repeating class with its moved week, reminders left out",
+            ics.count("BEGIN:VEVENT") == 6 and "RRULE:FREQ=WEEKLY;COUNT=10" in ics
+            and "RECURRENCE-ID" in ics and "Buy milk" not in ics)
+    r.check("Calendar import offered on the phone, not forced",
+            len(sim.android.opened_intents) == 1, f"{len(sim.android.opened_intents)} screens opened (contacts only expected)")
+
+    notes = {p.rsplit("/", 1)[-1] for p in files if p.startswith("/sdcard/Documents/iPhone Notes/")}
+    r.check("Notes: 4 readable notes, locked and deleted ones left out, same titles kept apart",
+            notes == {"Ideas.txt", "Paint colours hall stairs.txt", "Shopping list.txt",
+                      "Shopping list (2).txt"} and plan.locked_notes == 1, ", ".join(sorted(notes)))
+    memos = {p.rsplit("/", 1)[-1] for p in files if p.startswith("/sdcard/Recordings/")}
+    r.check("Voice memos named with their titles", f"{apple_apps.TITLED_MEMO} (2024-03-01).m4a"
+            in memos and len(memos) == 4, ", ".join(sorted(memos)))
+    docs = sorted(p for p in files if p.startswith("/sdcard/Documents/From iPhone/"))
+    r.check("Files app: folders kept, hidden files and trash left out",
+            "/sdcard/Documents/From iPhone/Tax/receipts/train.pdf" in docs and len(docs) == 3
+            and not any("/." in p for p in docs), ", ".join(docs))
+
+    messages = plan.messages
+    r.check("Messages archive planned", messages is not None)
+    if messages is not None:
+        pages = {p.rsplit("/", 1)[-1]: v.decode("utf-8") for p, v in files.items()
+                 if p.startswith(messages.folder) and p.endswith(".html")}
+        amara = pages.get("0001 Amara Okafor.html", "")
+        r.check("Messages: names come from the iPhone's contacts", bool(amara),
+                ", ".join(sorted(pages)))
+        r.check("Messages: iOS 16+ text (attributedBody) is shown",
+                apple_apps.MESSAGES_SECRET in amara)
+        unknown = next((v for k, v in pages.items() if apple_apps.UNKNOWN_NUMBER in k), "")
+        r.check("Messages: text that looks like HTML is shown, never run",
+                "<img src=x" not in unknown and html_escape(apple_apps.MESSAGES_HTML) in unknown)
+        broken = _archive_links_resolve(sim, messages.folder)
+        r.check("Messages: every link in the archive works", not broken, "; ".join(broken[:5]))
+    leaked = [line for line in capture.lines
+              if SECRET_TEXT in line or apple_apps.MESSAGES_SECRET in line]
+    r.check("No message or note text in the log", not leaked, leaked[0] if leaked else "")
+    r.check("No password in the log", not any(SIM_PASSWORD in line for line in capture.lines))
+
+    sim.transfers.journal_for(SIM_UDID, sim.android.serial).path.unlink()
+    _, again = sim.transfer(opened, _everything())
+    r.check("Second run, even without the journal, copies nothing twice",
+            not again.report.copied and len(again.report.skipped) == len(plan.items),
+            f"{len(again.report.copied)} copied")
+    _no_destructive_commands(sim, r)
+    opened.close()
+    return r
+
+
+def scenario_everything_cable_pull(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Every category, cable pulled twice", "The Android phone disconnects "
+                       "twice while notes, voice memos and the archives are being copied.")
+    sim = Sim(root, android_faults=AndroidFaults(disconnect_after_pushes=6))
+    sim.backup()
+    opened = sim.open()
+    pulls = 0
+    plan = outcome = None
+    for _attempt in range(5):
+        try:
+            plan, outcome = sim.transfer(opened, _everything())
+            break
+        except TransferInterrupted:
+            pulls += 1
+            sim.android.reconnect()
+            if pulls == 1:
+                sim.android.faults.disconnect_after_pushes = sim.android.pushes + 9
+    r.check("Two disconnects reported", pulls == 2, str(pulls))
+    if outcome is None or plan is None:
+        r.check("Finished after resuming", False)
+        return r
+    r.check("Everything is there after resuming", not outcome.report.failed
+            and len(outcome.report.copied) + len(outcome.report.skipped) == len(plan.items))
+    extra = set(sim.android.files()) - {item.dest_path for item in plan.items}
+    r.check("No duplicate or leftover files", not extra, ", ".join(sorted(extra)))
+    _no_destructive_commands(sim, r)
+    opened.close()
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -610,6 +730,8 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_whatsapp_archive,
     scenario_whatsapp_cable_pull,
     scenario_whatsapp_guide,
+    scenario_everything,
+    scenario_everything_cable_pull,
 ]
 
 

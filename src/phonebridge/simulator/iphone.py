@@ -187,11 +187,12 @@ def sample_library() -> list[SampleFile]:
     files += [
         SampleFile("HomeDomain", "Library/AddressBook/AddressBook.sqlitedb", book, _ts("2025-01-10T10:00:00")),
         SampleFile("HomeDomain", "Library/AddressBook/AddressBookImages.sqlitedb", images, _ts("2025-01-10T10:00:00")),
-        SampleFile("HomeDomain", "Library/SMS/sms.db", b"SQLite format 3\x00" + b"\x00" * 200, _ts("2025-01-10T10:00:00")),
         SampleFile("MediaDomain", "Media/Recordings/20240101 101010.m4a", b"m4a" * 300, _ts("2024-01-01T10:10:10")),
     ]
+    from phonebridge.simulator.apple_apps import apple_app_files
     from phonebridge.simulator.whatsapp import whatsapp_files
 
+    files += [SampleFile(*f) for f in apple_app_files()]
     files += whatsapp_files(SampleFile, _ts("2025-01-10T10:00:00"))
     return files
 

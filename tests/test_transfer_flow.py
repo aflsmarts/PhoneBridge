@@ -85,6 +85,11 @@ def harness(qtbot, tmp_path):
         h.close()
 
 
+def only(h, *categories):
+    for category, box in h.choose.checks.items():
+        box.setChecked(category in categories)
+
+
 def to_review(qtbot, h):
     h.flow.begin(h.opened, h.android)
     assert h.steps[-1] == STEP_CHOOSE
@@ -104,7 +109,7 @@ def test_choose_screen_lists_categories_and_defaults(qtbot, harness):
     h.flow.begin(h.opened, h.android)
     assert h.choose.checks[Category.PHOTOS].isChecked()
     assert h.choose.checks[Category.CONTACTS].isChecked()
-    assert not h.choose.checks[Category.MESSAGES].isEnabled()  # Later phase.
+    assert all(box.isEnabled() for box in h.choose.checks.values())  # Every category moves.
     assert h.choose.heic_to_jpg.isChecked()  # Android 9 can't show HEIC.
     assert "can't reliably" in h.choose.heic_hint.text()
     assert h.choose.photos_card.isVisibleTo(h.choose)
@@ -239,12 +244,11 @@ def test_whatsapp_banner_and_guide(qtbot, harness):
 def test_whatsapp_archive_journey(qtbot, harness):
     h = harness()
     h.flow.begin(h.opened, h.android)
-    h.choose.checks[Category.PHOTOS].setChecked(False)
-    h.choose.checks[Category.CONTACTS].setChecked(False)
+    only(h, Category.WHATSAPP)
     h.choose.continue_button.click()
     qtbot.waitUntil(lambda: h.review.stage is ReviewStage.READY, timeout=20_000)
     row = h.review._rows.itemAtPosition(0, 1).widget().text()
-    assert "4 chats" in row and "WhatsApp-Archive" in row and "aren't in the iPhone backup" in row
+    assert "4 chats" in row and "WhatsApp-Archive" in row and "isn't in the iPhone backup" in row
     run_transfer(qtbot, h)
     assert h.steps[-1] == STEP_DONE
     assert h.done.whatsapp_banner.isVisibleTo(h.done)
@@ -261,3 +265,54 @@ def test_whatsapp_guide_dialog_renders(qtbot):
     qtbot.addWidget(dialog)
     assert [p.text() for p in dialog.pills] == ["No", "Check", "Check", "Check"]
     assert dialog.warning.isVisibleTo(dialog)
+
+
+def review_texts(h) -> dict[str, str]:
+    grid = h.review._rows
+    return {grid.itemAtPosition(r, 0).widget().text(): grid.itemAtPosition(r, 1).widget().text()
+            for r in range(grid.rowCount()) if grid.itemAtPosition(r, 0)}
+
+
+def test_phase5_categories_journey(qtbot, harness, tmp_path):
+    h = harness()
+    h.flow.begin(h.opened, h.android)
+    only(h, Category.CALENDAR, Category.MESSAGES, Category.NOTES, Category.VOICE_MEMOS,
+         Category.FILES)
+    h.choose.continue_button.click()
+    qtbot.waitUntil(lambda: h.review.stage is ReviewStage.READY, timeout=20_000)
+    rows = review_texts(h)
+    assert list(rows) == ["Calendar", "Notes", "Voice memos", "Files app documents", "Messages"]
+    assert rows["Calendar"].startswith("6 events")
+    assert "4 notes" in rows["Notes"] and "1 locked note can't be read" in rows["Notes"]
+    assert rows["Voice memos"].startswith("4 recordings")
+    assert rows["Files app documents"].startswith("3 documents")
+    assert "3 conversations" in rows["Messages"] and "Messages-Archive" in rows["Messages"]
+
+    run_transfer(qtbot, h)
+    assert h.steps[-1] == STEP_DONE
+    assert h.done.failed_tile.number.text() == "0"
+    phone = h.demo.android.files()
+    assert "/sdcard/Download/PhoneBridge/iPhone calendar.ics" in phone
+    assert "/sdcard/Documents/iPhone Notes/Notes/Shopping list (2).txt" in phone
+    assert "/sdcard/Recordings/From iPhone/Band practice (2024-03-01).m4a" in phone
+    assert "/sdcard/Documents/From iPhone/Tax/receipts/train.pdf" in phone
+    assert not any(".Trash" in p or ".DS_Store" in p for p in phone)
+
+    # Calendar: a copy on the PC for Google Calendar on the web, and the phone's import.
+    assert h.done.calendar_banner.isVisibleTo(h.done)
+    pc_copy = tmp_path / "reports" / "iPhone calendar.ics"
+    assert pc_copy.read_bytes() == phone["/sdcard/Download/PhoneBridge/iPhone calendar.ics"]
+    from PySide6.QtWidgets import QLabel
+
+    assert any(str(pc_copy) in lbl.text() for lbl in h.done.calendar_banner.findChildren(QLabel))
+    h.done.calendar_banner.action_clicked.emit()
+    qtbot.waitUntil(lambda: bool(h.demo.android.opened_intents),
+                    timeout=5_000)
+
+    assert h.done.messages_banner.isVisibleTo(h.done)
+    assert "Messages-Archive" in h.done.messages_banner.message.text()
+    assert not h.done.whatsapp_banner.isVisibleTo(h.done)
+    where = h.done._where
+    titles = [where.itemAtPosition(r, 0).widget().text() for r in range(where.rowCount())
+              if where.itemAtPosition(r, 0)]
+    assert titles == ["Calendar", "Messages", "Voice memos", "Notes", "Files app documents"]

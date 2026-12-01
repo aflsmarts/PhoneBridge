@@ -154,7 +154,7 @@ SPECS: tuple[CategorySpec, ...] = (
     CategorySpec(
         Category.NOTES,
         "Notes",
-        "Notes saved on the iPhone, as readable pages.",
+        "Notes saved on the iPhone, as text files.",
         "notes database",
         (Location("AppDomainGroup-group.com.apple.notes", "NoteStore.sqlite"),),
         database=("AppDomainGroup-group.com.apple.notes", "NoteStore.sqlite"),

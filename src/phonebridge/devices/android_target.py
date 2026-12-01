@@ -119,14 +119,21 @@ class AndroidTarget:
         Android needs the user to confirm the import on the phone; there is no reliable,
         silent way to do it over USB.
         """
-        uri = self._content_uri_for(remote_vcf)
-        target = uri or f"file://{remote_vcf}"
+        return self.open_file(remote_vcf, "text/x-vcard")
+
+    def open_calendar_import(self, remote_ics: str) -> bool:
+        """Offer a .ics to the phone's calendar app (the user confirms on the phone)."""
+        return self.open_file(remote_ics, "text/calendar")
+
+    def open_file(self, remote_path: str, mime: str) -> bool:
+        uri = self._content_uri_for(remote_path)
+        target = uri or f"file://{remote_path}"
         result = self._shell(
             "am start -a android.intent.action.VIEW --grant-read-uri-permission "
-            f"-t text/x-vcard -d {_q(target)}"
+            f"-t {_q(mime)} -d {_q(target)}"
         )
         opened = result.returncode == 0 and "Error" not in result.stdout
-        log.info("Contacts import screen %s", "opened" if opened else "could not be opened")
+        log.info("Opening %s on the phone: %s", mime, "done" if opened else "not possible")
         return opened
 
     def _content_uri_for(self, remote_path: str) -> str | None:

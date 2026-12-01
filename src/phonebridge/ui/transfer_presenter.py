@@ -5,11 +5,15 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 
-from phonebridge.backup.categories import Category, CategoryStats, format_size
+from phonebridge.backup.categories import SPEC_BY_CATEGORY, Category, CategoryStats, format_size
 from phonebridge.domain.devices import AndroidInfo
-from phonebridge.transfer.models import Progress, TransferReport
+from phonebridge.transfer.calendar import CALENDAR_DEST_DIR
+from phonebridge.transfer.contacts import CONTACTS_DEST_DIR
+from phonebridge.transfer.documents import FILES_DEST, NOTES_DEST, VOICE_DEST
+from phonebridge.transfer.models import ItemStatus, Progress, TransferReport
+from phonebridge.transfer.photos import DEST_DIR as PHOTOS_DEST
 from phonebridge.transfer.photos import NATIVE_HEIC_MIN_SDK, PhotoOptions
-from phonebridge.transfer.plan import SUPPORTED, TransferPlan
+from phonebridge.transfer.plan import TransferPlan
 
 
 @dataclass(frozen=True)
@@ -19,7 +23,6 @@ class ChoiceRow:
     summary: str
     note: str | None
     available: bool  # Present in the backup.
-    supported: bool  # Can be moved in this version.
     default_checked: bool
 
 
@@ -27,17 +30,14 @@ def choice_rows(stats: dict[Category, CategoryStats]) -> list[ChoiceRow]:
     rows = []
     for item in stats.values():
         spec = item.spec
-        supported = spec.category in SUPPORTED
         if not item.available:
             summary = "Not in this backup"
         elif spec.database:
             summary = "Found in the backup"
         else:
             summary = f"{item.items:,} {spec.unit} · {format_size(item.bytes)}"
-        if item.available and not supported:
-            summary += " · coming in a later version"
         rows.append(ChoiceRow(spec.category, spec.title, summary, spec.limitations,
-                              item.available, supported, item.available and supported))
+                              item.available, item.available))
     return rows
 
 
@@ -56,23 +56,63 @@ class ReviewRow:
     detail: str
 
 
+def shown(folder: str) -> str:
+    """``/sdcard/Documents/iPhone Notes`` -> ``Documents > iPhone Notes`` (as Files shows it)."""
+    return folder.replace("/sdcard/", "", 1).replace("/", " > ")
+
+
+def _plural(count: int, one: str, many: str | None = None) -> str:
+    return f"{count:,} {one if count == 1 else (many or one + 's')}"
+
+
+def _archive_detail(summary, size: int, what: str) -> str:
+    detail = (f"{_plural(summary.chats, what)}, {_plural(summary.messages, 'message')} and "
+              f"{_plural(summary.media_files, 'attachment')}, about {format_size(size)}, as a "
+              f"readable archive in {shown(summary.folder)}.")
+    if summary.media_missing:
+        detail += (f" {_plural(summary.media_missing, 'attachment')} "
+                   f"{'isn' if summary.media_missing == 1 else 'aren'}'t in the iPhone backup; "
+                   "the chats say where they were.")
+    return detail
+
+
 def review_rows(plan: TransferPlan, options: PhotoOptions) -> list[ReviewRow]:
+    """One row per category, in the order they'll be copied."""
     rows = []
     if plan.contacts:
         rows.append(ReviewRow(
             "Contacts",
-            f"{len(plan.contacts):,} contacts, saved to Download/PhoneBridge on the Android "
-            "phone. You'll confirm the import on the phone.",
+            f"{_plural(len(plan.contacts), 'contact')}, saved to {shown(CONTACTS_DEST_DIR)} on "
+            "the Android phone. You'll confirm the import on the phone.",
         ))
+    if plan.calendar_events:
+        rows.append(ReviewRow(
+            "Calendar",
+            f"{_plural(plan.calendar_events, 'event')}, saved as a calendar file in "
+            f"{shown(CALENDAR_DEST_DIR)}. You'll add them to your calendar on the phone.",
+        ))
+    if plan.notes or plan.locked_notes:
+        detail = f"{_plural(plan.notes, 'note')} as text files in {shown(NOTES_DEST)}."
+        if plan.locked_notes:
+            detail += (f" {_plural(plan.locked_notes, 'locked note')} can't be read without "
+                       "the password and will be left out.")
+        rows.append(ReviewRow("Notes", detail))
+    voice = plan.count(Category.VOICE_MEMOS)
+    if voice:
+        rows.append(ReviewRow("Voice memos", (
+            f"{_plural(voice, 'recording')}, about {format_size(plan.bytes_for(Category.VOICE_MEMOS))}, "
+            f"to {shown(VOICE_DEST)}.")))
+    files = plan.count(Category.FILES)
+    if files:
+        rows.append(ReviewRow("Files app documents", (
+            f"{_plural(files, 'document')}, about {format_size(plan.bytes_for(Category.FILES))}, "
+            f"to {shown(FILES_DEST)}, keeping their folders.")))
+    if plan.messages is not None:
+        rows.append(ReviewRow("Messages", _archive_detail(
+            plan.messages, plan.bytes_for(Category.MESSAGES), "conversation")))
     if plan.whatsapp is not None:
-        wa = plan.whatsapp
-        detail = (f"{wa.chats:,} chats, {wa.messages:,} messages and {wa.media_files:,} "
-                  f"attachments, about {format_size(plan.bytes_for(Category.WHATSAPP))}, as a "
-                  f"readable archive in {wa.folder.replace('/sdcard/', '', 1)}.")
-        if wa.media_missing:
-            detail += (f" {wa.media_missing:,} attachments aren't in the iPhone backup; "
-                       "the chats say where they were.")
-        rows.append(ReviewRow("WhatsApp", detail))
+        rows.append(ReviewRow("WhatsApp", _archive_detail(
+            plan.whatsapp, plan.bytes_for(Category.WHATSAPP), "chat")))
     photos = [i for i in plan.items if i.category is Category.PHOTOS]
     if photos:
         extras = []
@@ -88,11 +128,46 @@ def review_rows(plan: TransferPlan, options: PhotoOptions) -> list[ReviewRow]:
             start = options.date_from.isoformat() if options.date_from else "the start"
             end = options.date_to.isoformat() if options.date_to else "today"
             extras.append(f"taken between {start} and {end}")
-        detail = (f"{len(photos):,} files, about {format_size(plan.bytes_for(Category.PHOTOS))}, "
-                  "to DCIM/FromiPhone")
+        detail = (f"{_plural(len(photos), 'file')}, about {format_size(plan.bytes_for(Category.PHOTOS))}, "
+                  f"to {shown(PHOTOS_DEST)}")
         if extras:
             detail += " (" + ", ".join(extras) + ")"
         rows.append(ReviewRow("Photos & videos", detail + "."))
+    return rows
+
+
+_PLAIN_FOLDERS = {
+    Category.PHOTOS: PHOTOS_DEST,
+    Category.CONTACTS: CONTACTS_DEST_DIR,
+    Category.CALENDAR: CALENDAR_DEST_DIR,
+    Category.VOICE_MEMOS: VOICE_DEST,
+    Category.NOTES: NOTES_DEST,
+    Category.FILES: FILES_DEST,
+}
+
+
+def where_rows(plan: TransferPlan | None, report: TransferReport) -> list[ReviewRow]:
+    """Where each category ended up on the Android phone (only what's actually there)."""
+    there = {r.category for r in report.results if r.status is not ItemStatus.FAILED}
+    archives = {Category.MESSAGES: plan.messages if plan else None,
+                Category.WHATSAPP: plan.whatsapp if plan else None}
+    rows = []
+    for category in Category:
+        if category not in there:
+            continue
+        if category in archives:
+            summary = archives[category]
+            if summary is None:
+                continue
+            where = f"{shown(summary.folder)} (open index.html)"
+        else:
+            where = shown(_PLAIN_FOLDERS[category])
+        if category is Category.NOTES and plan and plan.locked_notes:
+            where += (f". {_plural(plan.locked_notes, 'locked note')} weren't copied: remove "
+                      "the lock on the iPhone and run PhoneBridge again to bring them over")
+            if plan.locked_notes == 1:
+                where = where.replace("weren't", "wasn't")
+        rows.append(ReviewRow(SPEC_BY_CATEGORY[category].title, where))
     return rows
 
 

@@ -57,6 +57,12 @@ Built in five phases, stopping for the owner's review after each:
 4. WhatsApp archive export + migration wizard
 5. Remaining categories, polish, packaging
 
+**Update 2026-12-01:** the owner approved every remaining phase (5, 6, 7 and Version 2)
+up front and said not to wait for their approval. Go from one phase to the next without
+stopping, still one PR per phase, and post a short note when each PR is up. Don't merge
+unless the owner asks. That approval also covers the review gates below for the bloatware
+remover and PC-to-iPhone writes, so they can be built, but their safety rules still hold.
+
 Run `pytest` before calling a phase done. Keep README setup steps current. Real-device
 behaviour (drivers, USB, trust prompts) can't be tested in CI; list what needs manual
 testing in the PR.

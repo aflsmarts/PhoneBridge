@@ -19,13 +19,13 @@ def stats(**counts):
             for c in (Category.PHOTOS, Category.CONTACTS, Category.MESSAGES)}
 
 
-def test_choice_rows_tick_only_what_can_move():
+def test_choice_rows_tick_what_is_in_the_backup():
     rows = {r.category: r for r in choice_rows(stats(photos=120, messages=3))}
     assert rows[Category.PHOTOS].default_checked
     assert "120" in rows[Category.PHOTOS].summary
     assert not rows[Category.CONTACTS].available and not rows[Category.CONTACTS].default_checked
-    assert not rows[Category.MESSAGES].supported
-    assert "later version" in rows[Category.MESSAGES].summary
+    assert rows[Category.MESSAGES].default_checked  # Found in the backup.
+    assert rows[Category.MESSAGES].summary == "Found in the backup"
 
 
 def test_heic_hint_by_android_version():
