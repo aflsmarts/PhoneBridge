@@ -106,6 +106,28 @@ class PyMobileDeviceInfoBackend:
             await lockdown.close()
 
 
+    async def management(self, udid: str) -> tuple[dict, list[str]]:
+        """Supervision/MDM state and the names of installed configuration profiles.
+
+        Only the two read calls of MobileConfigService are used; it also has calls that
+        change or erase the iPhone, which PhoneBridge never makes.
+        """
+        from pymobiledevice3.lockdown import create_using_usbmux
+        from pymobiledevice3.services.mobile_config import MobileConfigService
+
+        lockdown = await create_using_usbmux(serial=udid, autopair=False, connection_type="USB")
+        try:
+            service = MobileConfigService(lockdown)
+            cloud = dict(await service.get_cloud_configuration() or {})
+            listing = await service.get_profile_list() or {}
+            meta = listing.get("ProfileMetadata", {}) if isinstance(listing, dict) else {}
+            names = [str(v.get("PayloadDisplayName") or k) for k, v in meta.items()
+                     if isinstance(v, dict)]
+            return cloud, names
+        finally:
+            await lockdown.close()
+
+
 class IPhoneInfoReader:
     def __init__(self, backend):
         self.backend = backend
