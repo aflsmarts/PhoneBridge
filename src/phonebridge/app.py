@@ -76,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     from phonebridge.services.transfer_service import TransferService
     from phonebridge.ui import theme
     from phonebridge.ui.dialogs import ask_password, show_whatsapp_guide
-    from phonebridge.ui.main_window import STEP_BACKUP, STEP_CONNECT, MainWindow
+    from phonebridge.ui.main_window import STEP_BACKUP, STEP_CHOOSE, STEP_CONNECT, MainWindow
     from phonebridge.ui.screens.backup import BackupFlow, BackupFlowHooks
     from phonebridge.ui.transfer_flow import TransferFlow, TransferHooks
     from phonebridge.ui.workers import AdbDownloader, DevicePoller
@@ -101,12 +101,16 @@ def main(argv: list[str] | None = None) -> int:
         demo = DemoEnvironment(options_from(args))
         monitor = demo.monitor()
         backup_backend = demo.iphone
+        restore_backend = demo.iphone
         work_dir = demo.work_dir
         adb_provider = lambda: demo.adb  # noqa: E731
     else:
         adb_provider = AdbProvider()
         monitor = DeviceMonitor(IPhoneDetector(), AndroidDetector(adb_provider))
         backup_backend = PyMobileDeviceBackupBackend()
+        from phonebridge.devices.iphone_restore import PyMobileDeviceRestoreBackend
+
+        restore_backend = PyMobileDeviceRestoreBackend()
         work_dir = default_work_dir()
 
     window = MainWindow(log_path=str(log_path))
@@ -180,9 +184,35 @@ def main(argv: list[str] | None = None) -> int:
     transfer_flow.finished.connect(window.close)
     poller.snapshot.connect(lambda snapshot: transfer_flow.update_android(snapshot.android))
 
+    from phonebridge.domain.routes import Route
+    from phonebridge.services.restore_service import RestoreService
+    from phonebridge.ui.iphone_move import IPhoneMoveFlow, IPhoneMoveHooks
+    from phonebridge.ui.main_window import PAGE_IPHONE_MOVE
+
+    def delete_iphone_backup(info) -> None:
+        backup_flow.release_backup()
+        backup_service.delete_backup(info.udid or info.folder.name, info.folder, user_confirmed=True)
+
+    move_flow = IPhoneMoveFlow(window.iphone_move_screen, RestoreService(restore_backend),
+                               IPhoneMoveHooks(
+                                   confirm=confirm,
+                                   ask_password=lambda error: ask_password(window, error),
+                                   set_device_polling=set_polling,
+                                   delete_backup=delete_iphone_backup))
+    move_flow.back.connect(lambda: window.go_to(STEP_BACKUP))
+    move_flow.check_again.connect(poller.poll_now)
+    move_flow.finished.connect(window.close)
+    poller.snapshot.connect(move_flow.update)
+
     def go_to_transfer(opened) -> None:
         android = window.connect_screen.snapshot.android if window.connect_screen.snapshot else None
         if opened is None:
+            return
+        if window.connect_screen.route is Route.IPHONE_TO_IPHONE:
+            info = opened.backup.info
+            window.go_to(PAGE_IPHONE_MOVE)
+            move_flow.begin(info, backup_flow.iphone.udid if backup_flow.iphone else info.udid,
+                            window.connect_screen.snapshot)
             return
         if android is None:
             QMessageBox.information(window, "Plug in the Android phone",
@@ -200,13 +230,15 @@ def main(argv: list[str] | None = None) -> int:
         window.go_to(STEP_BACKUP)
         backup_flow.begin(snapshot.iphone)
 
-    from phonebridge.domain.routes import Route
     from phonebridge.ui.android_start import AndroidStart
 
     android_start = AndroidStart(adb_provider)
 
     def on_route(route: Route) -> None:
         window.sidebar.set_step_name(STEP_BACKUP, route.second_step)
+        window.sidebar.set_step_name(STEP_CHOOSE, route.third_step)
+        window.sidebar.set_step_count(route.step_count)
+        window.backup_screen.set_for_new_iphone(route is Route.IPHONE_TO_IPHONE)
 
     window.connect_screen.route_changed.connect(on_route)
 
@@ -214,6 +246,13 @@ def main(argv: list[str] | None = None) -> int:
         screen = window.connect_screen
         if screen.route is Route.IPHONE_TO_ANDROID:
             go_to_backup()
+            return
+        if screen.route is Route.IPHONE_TO_IPHONE:
+            old = screen.old_iphone()
+            if old is None or not screen.snapshot.iphone_to_iphone_ready(screen.old_udid):
+                return
+            window.go_to(STEP_BACKUP)
+            backup_flow.begin(old)
             return
         pair = screen.android_pair()
         if pair is None or not screen.snapshot.android_to_android_ready(screen.old_serial):
@@ -236,6 +275,11 @@ def main(argv: list[str] | None = None) -> int:
     window.connect_screen.continue_clicked.connect(go_on_from_connect)
 
     def can_close() -> bool:
+        if move_flow.busy:
+            return confirm("Stop restoring and quit?",
+                           "The new iPhone is still being restored. If you quit now, it goes "
+                           "back to its setup screens and you can restore again later. "
+                           "Nothing on the old iPhone or in the backup changes.")
         if not transfer_flow.busy:
             return True
         return confirm("Stop copying and quit?",
@@ -245,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     def shutdown() -> None:
         poller.shutdown()
         transfer_flow.close()
+        move_flow.close()
         backup_flow.close()
         if demo is not None:
             demo.cleanup()

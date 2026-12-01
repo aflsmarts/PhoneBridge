@@ -2,7 +2,8 @@
 
 ``python -m phonebridge --simulate`` runs every screen end to end with no phones plugged in.
 Useful for trying the app, for screenshots, and for checking the UI against faults
-(``--sim-encrypted``, ``--sim-android 28``, ``--sim-cable-pull 3``, ``--sim-low-storage``).
+(``--sim-encrypted``, ``--sim-android 28``, ``--sim-cable-pull 3``, ``--sim-low-storage``),
+and the other routes (``--sim-old-android``, ``--sim-new-iphone``).
 Nothing outside a temporary folder is touched.
 """
 
@@ -21,7 +22,13 @@ from phonebridge.devices.android_target import AndroidTarget
 from phonebridge.domain.devices import AndroidInfo
 from phonebridge.services.device_monitor import DeviceMonitor
 from phonebridge.simulator.android import AndroidFaults, SimulatedAndroid
-from phonebridge.simulator.iphone import SIM_PASSWORD, SimulatedIPhone, simulated_open
+from phonebridge.simulator.iphone import (
+    SIM_PASSWORD,
+    IPhoneHub,
+    SimulatedIPhone,
+    make_new_iphone,
+    simulated_open,
+)
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +43,7 @@ class DemoOptions:
     cable_pull_after: int | None = None  # Pull the Android cable after N files.
     low_storage: bool = False
     old_android: bool = False  # Also plug in an old Android phone (Android to Android).
+    new_iphone: bool = False  # Also plug in a new iPhone on its setup screens (iPhone to iPhone).
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -51,11 +59,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                        help="Android phone with almost no free space")
     group.add_argument("--sim-old-android", action="store_true",
                        help="Also plug in an old Android phone, to try Android to Android")
+    group.add_argument("--sim-new-iphone", action="store_true",
+                       help="Also plug in a new iPhone on its setup screens, to try iPhone to "
+                            "iPhone")
 
 
 def options_from(args: argparse.Namespace) -> DemoOptions:
     return DemoOptions(args.sim_encrypted, args.sim_android, args.sim_cable_pull,
-                       args.sim_low_storage, args.sim_old_android)
+                       args.sim_low_storage, args.sim_old_android, args.sim_new_iphone)
 
 
 class DemoEnvironment:
@@ -65,7 +76,13 @@ class DemoEnvironment:
         self.options = options
         self.root = root or Path(tempfile.mkdtemp(prefix="phonebridge-demo-"))
         self.work_dir = self.root / "work"
-        self.iphone = SimulatedIPhone(encrypted=options.encrypted)
+        self.old_iphone = SimulatedIPhone(encrypted=options.encrypted)
+        self.new_iphone = None
+        # Detector plus backup and restore backend for every simulated iPhone.
+        self.iphone: SimulatedIPhone | IPhoneHub = self.old_iphone
+        if options.new_iphone:
+            self.new_iphone = make_new_iphone()
+            self.iphone = IPhoneHub(self.old_iphone, self.new_iphone)
         faults = AndroidFaults(disconnect_after_pushes=options.cable_pull_after,
                                capacity_bytes=20_000 if options.low_storage else 64 * 10**9)
         self.android = SimulatedAndroid(

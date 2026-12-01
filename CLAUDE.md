@@ -19,6 +19,10 @@ the app must be simple, safe, and must never lose or delete data.
 - **Never delete or overwrite anything on either phone.** No `adb shell rm`, no AFC delete,
   no writes to the iPhone at all apart from what a backup needs. If a destination file
   exists, skip it or write alongside it with a new name.
+  - Exception (phase 7, iPhone to iPhone): restoring the old iPhone's backup onto a *new*
+    iPhone, only while it is still on its setup screens (`SetupDone` false, read from the
+    phone right before writing; refused if unknown), never onto the source iPhone, with
+    `remove=False`, after the user confirms. See `services/restore_service.py`.
 - **WhatsApp:** never inject into Android WhatsApp's database and never bypass its
   encryption. We only (a) guide the user through WhatsApp's official "Move chats to Android"
   flow and (b) export a readable HTML archive to `/sdcard/WhatsApp-Archive`.
@@ -68,7 +72,7 @@ behaviour (drivers, USB, trust prompts) can't be tested in CI; list what needs m
 testing in the PR.
 
 ## Later plan (not started)
-- Phases 6 and 7, after phase 5: Android to Android, and iPhone to iPhone.
+- Phases 6 and 7 (Android to Android, iPhone to iPhone) are built; see the README.
 - **Version 2**, after that (owner's request, 2026-12-01):
   1. **Device info tab** for both phones, read-only. It shows model, OS, storage and battery
      level and charging state.

@@ -84,6 +84,31 @@ class DeviceSnapshot:
         return (self.android_result.problem is None and pair is not None
                 and all(p.status is AndroidStatus.READY for p in pair))
 
+    def iphone_pair(self, old_udid: str | None = None) -> tuple[IPhoneInfo, IPhoneInfo] | None:
+        """(old, new) when exactly two iPhones are plugged in. The old one is the iPhone the
+        user picked (``old_udid``). Otherwise the guess is: an iPhone still on its setup
+        screens is the new one; failing that, the one on the newer iOS is."""
+        from phonebridge.services.restore_service import version_tuple
+
+        def newness(p: IPhoneInfo) -> tuple:
+            return (p.setup_done is False, version_tuple(p.ios_version) or (), p.udid)
+
+        phones = sorted(self.iphone_result.devices, key=newness)
+        if len(phones) != 2:
+            return None
+        if old_udid is not None and phones[1].udid == old_udid:
+            phones.reverse()
+        return phones[0], phones[1]
+
+    def iphone_to_iphone_ready(self, old_udid: str | None = None) -> bool:
+        """The old iPhone can be backed up. The new one only matters for a PC restore,
+        which checks it again later; Quick Start doesn't need the PC at all."""
+        if self.iphone_result.problem is not None or len(self.iphone_result.devices) > 2:
+            return False
+        pair = self.iphone_pair(old_udid)
+        old = pair[0] if pair else self.iphone
+        return old is not None and old.status is IPhoneStatus.READY and not old.is_fresh
+
     @property
     def readiness(self) -> Readiness:
         ok = (

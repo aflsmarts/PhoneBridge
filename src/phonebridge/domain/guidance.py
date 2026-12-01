@@ -170,7 +170,8 @@ LOW_ANDROID_STORAGE = Guidance(
 
 MULTIPLE_IPHONES = Guidance(
     title="More than one iPhone is connected",
-    message="Please leave only the iPhone you're moving from plugged in.",
+    message="Please leave only the iPhone you're moving from plugged in. (Moving to a new "
+            "iPhone? Choose \"iPhone to iPhone\" above.)",
 )
 MULTIPLE_ANDROIDS = Guidance(
     title="More than one Android phone is connected",
@@ -402,3 +403,155 @@ def calendar_import(pc_copy: str | None) -> Guidance:
         message="Your iPhone's events are on the Android phone as \"iPhone calendar.ics\".",
         steps=tuple(steps),
     )
+
+
+# --- iPhone to iPhone --------------------------------------------------------------------
+
+NEW_IPHONE_NOT_FOUND = Guidance(
+    title="Plug in the new iPhone too",
+    message="You can back up the old iPhone now. To restore onto the new iPhone through this "
+            "PC later, plug it in as well. Quick Start doesn't need the PC at all.",
+    steps=(
+        "Turn on the new iPhone and plug it in with a cable that carries data.",
+        "Follow its setup screens until it asks how to transfer your apps and data, and stop "
+        "there.",
+    ),
+)
+
+TOO_MANY_IPHONES = Guidance(
+    title="More than two iPhones are connected",
+    message="Please leave only the old iPhone and the new iPhone plugged in.",
+)
+
+IPHONE_QUICK_START = Guidance(
+    title="Quick Start (recommended)",
+    message=(
+        "Apple's own way to move to a new iPhone. It copies everything, including app data, "
+        "messages, Health, Wallet passes and settings, straight from the old iPhone over "
+        "Wi-Fi. The backup on this PC stays as a safety copy."
+    ),
+    steps=(
+        "Turn on the new iPhone and put it next to the old one. Plug both into power and turn "
+        "on Bluetooth and Wi-Fi on the old one.",
+        "When \"Set Up New iPhone\" appears on the old iPhone, tap Continue and hold it over "
+        "the animation on the new iPhone.",
+        "Enter the old iPhone's passcode on the new one and set up Face ID or Touch ID.",
+        "Choose \"Transfer from iPhone\". Keep the phones together until it finishes; a big "
+        "photo library can take an hour or more.",
+    ),
+    link="https://support.apple.com/en-us/102659",
+    link_text="Apple's Quick Start guide",
+)
+
+IPHONE_RESTORE_HOW = Guidance(
+    title="Restore from this PC's backup",
+    message=(
+        "Use this if Quick Start doesn't work, for example when the old iPhone's Wi-Fi or "
+        "Bluetooth is broken. It puts the backup onto the new iPhone while the new iPhone is "
+        "still on its setup screens, so nothing on it is replaced."
+    ),
+    steps=(
+        "On the new iPhone, follow setup until \"Transfer Your Apps & Data\" and choose "
+        "\"From Mac or PC\".",
+        "Keep it plugged into this PC and click \"Restore to new iPhone\".",
+        "When it restarts, finish setup with Wi-Fi on so your apps download again.",
+    ),
+)
+
+RESTORE_ONTO_OLD_IPHONE = Guidance(
+    title="That's the old iPhone",
+    message="The backup came from this iPhone. PhoneBridge never restores onto the phone you're "
+            "moving from. Use \"Swap old and new iPhone\" on the first screen if they're the "
+            "wrong way round.",
+)
+
+NEW_IPHONE_NOT_TRUSTED = Guidance(
+    title="The new iPhone needs to trust this PC",
+    message="Unlock the new iPhone if it asks, and tap Trust when it asks about this PC.",
+    steps=("If no question appears, unplug the new iPhone and plug it back in.",),
+)
+
+NEW_IPHONE_ALREADY_SET_UP = Guidance(
+    title="The new iPhone is already set up",
+    message=(
+        "Restoring a backup would replace what's on it, so PhoneBridge won't do it. Quick "
+        "Start needs a phone on its setup screens too."
+    ),
+    steps=(
+        "If there's nothing on the new iPhone you need, erase it yourself in Settings > "
+        "General > Transfer or Reset iPhone > Erase All Content and Settings. PhoneBridge "
+        "never erases a phone.",
+        "Or keep it as it is and turn on iCloud for Photos, Contacts and Messages on both "
+        "iPhones; they sync by themselves.",
+    ),
+)
+
+NEW_IPHONE_SETUP_UNKNOWN = Guidance(
+    title="PhoneBridge can't tell whether the new iPhone is set up",
+    message="To be safe, it only restores onto an iPhone it can see is still on its setup "
+            "screens.",
+    steps=(
+        "Unplug the new iPhone and plug it back in, then click \"Check again\".",
+        "If this keeps happening, use Quick Start, or Apple Devices / iTunes to restore.",
+    ),
+)
+
+NEW_IPHONE_TOO_OLD = Guidance(
+    title="Update the new iPhone first",
+    message=(
+        "The backup comes from a newer iOS version than the new iPhone has, and an iPhone "
+        "can't restore a backup from a newer iOS."
+    ),
+    steps=(
+        "On the new iPhone's setup screens, connect to Wi-Fi: setup offers the update before "
+        "it transfers anything.",
+        "Quick Start also offers the update for you.",
+    ),
+)
+
+RESTORE_BACKUP_INCOMPLETE = Guidance(
+    title="The backup isn't finished",
+    message="Finish (or resume) the old iPhone's backup before restoring it.",
+)
+
+RESTORE_INTERRUPTED = Guidance(
+    title="The restore was interrupted",
+    message=(
+        "The connection to the new iPhone was lost. Nothing on the old iPhone or in the "
+        "backup changed. The new iPhone goes back to its setup screens."
+    ),
+    steps=(
+        "Check the cable, and keep the new iPhone unlocked and plugged in.",
+        "On the new iPhone, choose \"From Mac or PC\" again, then click \"Restore again\".",
+    ),
+)
+
+RESTORE_FAILED = Guidance(
+    title="The restore didn't finish",
+    message="The new iPhone stopped the restore. Details are in the log file. Nothing on the "
+            "old iPhone or in the backup changed.",
+    steps=(
+        "Make sure Find My is off on the new iPhone (it is on a brand-new phone).",
+        "Restart the new iPhone, choose \"From Mac or PC\" again and click \"Restore again\".",
+        "If it keeps failing, use Quick Start instead.",
+    ),
+)
+
+RESTORE_WRONG_PASSWORD = Guidance(
+    title="That password didn't work",
+    message="The new iPhone needs the backup's password to restore an encrypted backup. It's "
+            "the password you set for encrypted backups, not the iPhone's passcode.",
+)
+
+RESTORE_DONE = Guidance(
+    title="The new iPhone is restarting with everything on it",
+    message="Finish setup on the new iPhone. Keep it on Wi-Fi and plugged into power for a "
+            "while: apps download again from the App Store, and photos and music still "
+            "copying in the background appear over the next hour.",
+    steps=(
+        "Sign in with your Apple Account when asked, so iCloud data and purchases come back.",
+        "Messages and WhatsApp: open each once on the new iPhone. WhatsApp chats come back "
+        "from its own iCloud backup when you sign in with the same number.",
+        "Move your SIM, or transfer your eSIM in Settings > Mobile Service.",
+    ),
+)
