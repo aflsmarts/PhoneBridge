@@ -122,6 +122,9 @@ def transfer_states(window: MainWindow) -> dict:
             "Dana's iPhone (iOS 18.1)", "Pixel 8 (Android 15)",
             [tp.ReviewRow("Contacts", "1,204 contacts, saved to Download/PhoneBridge on the "
                           "Android phone. You'll confirm the import on the phone."),
+             tp.ReviewRow("WhatsApp", "86 chats, 41,207 messages and 3,904 attachments, about "
+                          "2.7 GB, as a readable archive in WhatsApp-Archive/Dana's iPhone "
+                          "2026-12-01."),
              tp.ReviewRow("Photos & videos", "4,790 files, about 31.4 GB, to DCIM/FromiPhone "
                           "(edited versions).")],
             "Needs about 31.4 GB; the Android phone has 182 GB free.", None)
@@ -145,6 +148,8 @@ def transfer_states(window: MainWindow) -> dict:
                    + [ItemResult("f1", "IMG_0412.MOV", Category.PHOTOS, ItemStatus.FAILED,
                                  "Couldn't read it from the backup (file is damaged)")])
         window.done_screen.render(tp.results_model(TransferReport(results)), True, True)
+        window.done_screen.show_whatsapp(guidance.whatsapp_archive_ready(
+            "/sdcard/WhatsApp-Archive/Dana's iPhone 2026-12-01"))
         window.done_screen.show_backup(tp.backup_note(
             r"C:\Users\Dana\AppData\Local\PhoneBridge\work\backups"))
 
@@ -189,6 +194,19 @@ def main(out_dir: str) -> None:
             window.grab().save(str(path))
             print(path)
             window.close()
+
+    for mode in ("light", "dark"):
+        theme.apply(app, force=mode)
+        from phonebridge.domain.whatsapp_migration import migration_guide
+        from phonebridge.ui.dialogs import WhatsAppGuideDialog
+
+        dialog = WhatsAppGuideDialog(migration_guide(ANDROID))
+        dialog.show()
+        app.processEvents()
+        path = out / f"13-whatsapp-guide-{mode}.png"
+        dialog.grab().save(str(path))
+        print(path)
+        dialog.close()
 
 
 if __name__ == "__main__":

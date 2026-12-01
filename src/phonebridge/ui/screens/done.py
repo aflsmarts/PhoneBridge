@@ -21,6 +21,7 @@ class DoneScreen(Screen):
     delete_backup_clicked = Signal()
     move_more_clicked = Signal()
     finish_clicked = Signal()
+    whatsapp_guide_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__("All done", "", parent)
@@ -37,6 +38,11 @@ class DoneScreen(Screen):
         self.contacts_banner = GuidanceBanner()
         self.contacts_banner.action_clicked.connect(self.open_contacts_clicked)
         self.body.addWidget(self.contacts_banner)
+        self.body.addSpacing(theme.SPACE_3)
+
+        self.whatsapp_banner = GuidanceBanner()
+        self.whatsapp_banner.action_clicked.connect(self.whatsapp_guide_clicked)
+        self.body.addWidget(self.whatsapp_banner)
         self.body.addSpacing(theme.SPACE_3)
 
         self.failures_card = Card("Couldn't be copied")
@@ -106,6 +112,10 @@ class DoneScreen(Screen):
             self._skips.addWidget(label(f"{count:,}", "value"), i, 1, Qt.AlignmentFlag.AlignRight)
         self.skips_card.setVisible(bool(model.skip_reasons))
         self.report_button.setVisible(report_saved)
+
+    def show_whatsapp(self, item) -> None:
+        """The archive's location, plus a way to the official move (or None to hide)."""
+        self.whatsapp_banner.show_guidance(item, Tone.INFO, "Keep chats in WhatsApp too" if item else None)
 
     def show_backup(self, text: str | None) -> None:
         """``None`` hides the card (no backup on this PC any more)."""

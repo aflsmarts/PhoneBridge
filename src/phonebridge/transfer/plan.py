@@ -10,9 +10,11 @@ from phonebridge.backup.reader import Backup
 from phonebridge.transfer.contacts import Contact, build_contacts_item, load_contacts
 from phonebridge.transfer.models import TransferItem
 from phonebridge.transfer.photos import PhotoOptions, build_photo_items
+from phonebridge.transfer.whatsapp import load_chats
+from phonebridge.transfer.whatsapp_archive import ArchiveSummary, archive_dir, build_whatsapp_items
 
 # Categories that can be moved in this version. Others appear in the list as coming soon.
-SUPPORTED = (Category.PHOTOS, Category.CONTACTS)
+SUPPORTED = (Category.PHOTOS, Category.CONTACTS, Category.WHATSAPP)
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,7 @@ class Selection:
 class TransferPlan:
     items: list[TransferItem]
     contacts: list[Contact] = field(default_factory=list)
+    whatsapp: ArchiveSummary | None = None
 
     @property
     def total_bytes(self) -> int:
@@ -47,4 +50,13 @@ def build_plan(backup: Backup, selection: Selection, work_dir: Path) -> Transfer
             items.append(item)
     if Category.PHOTOS in selection.categories:
         items.extend(build_photo_items(backup, selection.photos))
-    return TransferPlan(items, contacts)
+    whatsapp = None
+    if Category.WHATSAPP in selection.categories:
+        chats = load_chats(backup, work_dir / "whatsapp")
+        if chats:
+            info = backup.info
+            source = info.device_name or "iPhone"
+            wa_items, whatsapp = build_whatsapp_items(
+                backup, chats, work_dir, source, archive_dir(info.device_name, info.last_backup))
+            items.extend(wa_items)
+    return TransferPlan(items, contacts, whatsapp)

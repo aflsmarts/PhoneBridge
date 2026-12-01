@@ -30,7 +30,7 @@ from phonebridge.services.transfer_service import (
 )
 from phonebridge.transfer.engine import TransferEngine
 from phonebridge.transfer.journal import Journal
-from phonebridge.transfer.models import Progress, TransferReport
+from phonebridge.transfer.models import ItemStatus, Progress, TransferReport
 from phonebridge.transfer.photos import PhotoOptions
 from phonebridge.transfer.plan import Selection, TransferPlan
 from phonebridge.transfer.report import write_html_report
@@ -69,6 +69,7 @@ class TransferHooks:
     open_path: Callable[[Path], None]
     delete_backup: Callable[[OpenedBackup], None]  # Closes and deletes the PC copy.
     reports_dir: Path
+    show_whatsapp_guide: Callable[[AndroidInfo | None], None] = lambda _android: None
 
 
 @dataclass
@@ -105,6 +106,8 @@ class TransferFlow(QObject):
 
         choose.back_clicked.connect(self.back_to_backup)
         choose.continue_clicked.connect(self.review_choice)
+        choose.whatsapp_guide_clicked.connect(lambda: hooks.show_whatsapp_guide(self.android))
+        done.whatsapp_guide_clicked.connect(lambda: hooks.show_whatsapp_guide(self.android))
         review.back_clicked.connect(lambda: self.navigate.emit(STEP_CHOOSE))
         review.check_again_clicked.connect(self.review_choice)
         review.start_clicked.connect(self.start)
@@ -293,6 +296,11 @@ class TransferFlow(QObject):
     def _show_results(self, report: TransferReport, contacts_opened: bool | None) -> None:
         self.report_path = self._save_report(report)
         self.done.render(results_model(report), contacts_opened, self.report_path is not None)
+        archive = self.prepared.plan.whatsapp if self.prepared else None
+        index_copied = any(r.item_id == "wa:index" and r.status is not ItemStatus.FAILED
+                           for r in report.results)
+        self.done.show_whatsapp(
+            guidance.whatsapp_archive_ready(archive.folder) if archive and index_copied else None)
         folder = self.opened.backup.info.folder if self.opened else None
         self.done.show_backup(backup_note(str(folder)) if folder and folder.exists() else None)
         self.navigate.emit(STEP_DONE)

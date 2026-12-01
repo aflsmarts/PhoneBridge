@@ -307,3 +307,26 @@ TRANSFER_FAILED = Guidance(
         "Click \"Resume\". Files that are already copied aren't copied again.",
     ),
 )
+
+WHATSAPP_MOVE_FIRST = Guidance(
+    title="Want your WhatsApp chats in WhatsApp on the Android phone?",
+    message=(
+        "WhatsApp's own move needs a freshly set-up Android phone, so do it before copying "
+        "anything else. PhoneBridge's WhatsApp option below is a readable archive: a copy "
+        "you can read on the phone, not chats inside WhatsApp."
+    ),
+)
+
+
+def whatsapp_archive_ready(folder: str) -> Guidance:
+    """Shown after the archive has been copied."""
+    shown = folder.replace("/sdcard/", "", 1).replace("/", " > ")
+    return Guidance(
+        title="Your WhatsApp archive is on the Android phone",
+        message=f"It's in {shown}.",
+        steps=(
+            "On the Android phone, open the Files app and go to that folder.",
+            "Tap index.html and open it with Chrome or another browser to read your chats.",
+            "If photos don't open from a chat, open them from the media folder next to it.",
+        ),
+    )
