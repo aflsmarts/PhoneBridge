@@ -52,6 +52,8 @@ class SimulatedAndroid:
         ("com.whatsapp", 241012, False), ("org.videolan.vlc", 3050400, False),
         ("com.spotify.music", 9010, False), ("com.google.android.youtube", 1543, True),
         ("com.android.chrome", 6100, True), ("com.android.settings", 34, True)])
+    installs: list[list[str]] = field(default_factory=list)
+    screenshots: int = 0
     battery_level: int = 76
     battery_charging: bool = True
     battery_cycles: int | None = 412  # None: the phone doesn't report it.
@@ -106,12 +108,47 @@ class SimulatedAndroid:
         if args[:1] == ["pull"]:
             words = [a for a in args[1:] if a != "-a"]
             return self._pull(words[0], Path(words[1]))
+        if args[:1] in (["install"], ["install-multiple"]):
+            return self._install([Path(a) for a in args[1:]])
         if args[:1] == ["shell"]:
             command = args[1]
             check_shell_command_is_safe(command)  # The simulator enforces the same rule.
             self.shell_log.append(command)
             return self._shell(shlex.split(command))
         return RunResult(1, "", f"unsupported: {args}")
+
+    def _install(self, apks: list[Path]) -> RunResult:
+        assert not any(str(a).startswith("-") for a in apks), "install options aren't allowed"
+        self.installs.append([a.name for a in apks])
+        data = apks[0].read_bytes()
+        if not data.startswith(b"PK"):
+            return RunResult(1, "Performing Streamed Install\n",
+                             "adb: failed to install: Failure [INSTALL_PARSE_FAILED_NOT_APK]")
+        package = data[2:].split(b"\n", 1)[0].decode() or "com.example.app"
+        if any(p == package for p, _v, _s in self.packages):
+            return RunResult(1, "Performing Streamed Install\n",
+                             "adb: failed to install: Failure [INSTALL_FAILED_ALREADY_EXISTS: "
+                             f"Attempt to re-install {package} without first uninstalling.]")
+        self.packages.append((package, 1, False))
+        return RunResult(0, "Performing Streamed Install\nSuccess\n", "")
+
+    def binary(self, args: Sequence[str], timeout: float) -> tuple[int, bytes, str]:
+        """``adb -s SERIAL exec-out …`` with raw bytes."""
+        args = list(args)[1:]
+        if args[:1] == ["-s"]:
+            args = args[2:]
+        if not self.connected:
+            return 1, b"", "error: no devices/emulators found"
+        if args == ["exec-out", "screencap", "-p"]:
+            from io import BytesIO
+
+            from PIL import Image
+
+            out = BytesIO()
+            Image.new("RGB", (108, 240), (40, 90, 200)).save(out, "PNG")
+            self.screenshots += 1
+            return 0, out.getvalue(), ""
+        return 1, b"", f"unsupported: {args}"
 
     def _push(self, local: Path, remote: str) -> RunResult:
         target = self.local(remote)
@@ -136,6 +173,11 @@ class SimulatedAndroid:
         return RunResult(0, f"{local}: 1 file pushed, 0 skipped.\n", "")
 
     def _pull(self, remote: str, local: Path) -> RunResult:
+        if remote.startswith(("/data/app/", "/system/app/")) and remote.endswith(".apk"):
+            package = remote.split("/")[3].rsplit("-", 1)[0]
+            local.write_bytes(b"PK" + package.encode() + b"\n" + b"apk" * 500)
+            self.pulls += 1
+            return RunResult(0, f"{remote}: 1 file pulled, 0 skipped.\n", "")
         source = self.local(remote)
         if not source.is_file():
             return RunResult(1, "", f"adb: error: failed to stat remote object '{remote}': "
@@ -217,6 +259,16 @@ class SimulatedAndroid:
             if name in values:
                 return RunResult(0, values[name] + "\n", "")
             return RunResult(1, "", f"cat: {words[-1]}: Permission denied")
+        if program == "pm" and words[1] == "path":
+            package = words[2]
+            for name, _v, is_system in self.packages:
+                if name == package:
+                    folder = "/system/app" if is_system else "/data/app"
+                    paths = [f"{folder}/{name}-1/base.apk"]
+                    if name == "com.spotify.music":  # An app delivered as split APKs.
+                        paths.append(f"{folder}/{name}-1/split_config.arm64_v8a.apk")
+                    return RunResult(0, "".join(f"package:{p}\n" for p in paths), "")
+            return RunResult(1, "", "")
         if program == "pm" and words[1:3] == ["list", "packages"]:
             system = "-s" in words
             show = "--show-versioncode" in words and self.sdk >= 28
@@ -276,6 +328,13 @@ class UsbHub:
 
     def __init__(self, *phones: SimulatedAndroid):
         self.phones = {p.serial: p for p in phones}
+
+    def binary(self, args: Sequence[str], timeout: float) -> tuple[int, bytes, str]:
+        args = list(args)
+        phone = self.phones.get(args[2]) if args[1:2] == ["-s"] else None
+        if phone is None:
+            return 1, b"", "error: device not found"
+        return phone.binary(args, timeout)
 
     def __call__(self, args: Sequence[str], timeout: float) -> RunResult:
         args = list(args)

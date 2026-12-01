@@ -292,7 +292,15 @@ def main(argv: list[str] | None = None) -> int:
     toolkit = window.toolkit_screen
     info_panel = DeviceInfoPanel()
     toolkit.add_tool(info_panel, "Device info")
-    info_flow = DeviceInfoFlow(info_panel, DeviceInfoService(info_backend, adb_provider))
+    from phonebridge.services.android_apps_service import AndroidAppsService
+
+    android_apps = AndroidAppsService(adb_provider)
+    shots_dir = (demo.root / "screenshots") if demo else Path.home() / "Pictures" / "PhoneBridge"
+    open_path = lambda path: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))  # noqa: E731
+    info_flow = DeviceInfoFlow(
+        info_panel, DeviceInfoService(info_backend, adb_provider),
+        screenshot=lambda serial, label: android_apps.screenshot(serial, shots_dir, label),
+        open_path=open_path)
     toolkit.phone_changed.connect(info_flow.show_phone)
     toolkit.refresh_clicked.connect(info_flow.refresh)
 
@@ -329,9 +337,27 @@ def main(argv: list[str] | None = None) -> int:
                                                       "CSV files (*.csv)")
         return Path(chosen) if chosen else None
 
-    apps_flow = AppsFlow(apps_panel, AppListService(apps_backend, adb_provider),
-                         choose_save_path)
-    tools = (info_flow, files_flow, android_files_flow, apps_flow)
+    apps_flow = AppsFlow(
+        apps_panel, AppListService(apps_backend, adb_provider), choose_save_path,
+        android_apps=android_apps, choose_folder=choose_folder,
+        choose_apks=lambda: [Path(p) for p in QFileDialog.getOpenFileNames(
+            window, "Choose the app's APK file (all of them for a split app)", "",
+            "Android apps (*.apk)")[0]],
+        confirm=confirm)
+
+    from phonebridge.backup.session import open_and_inventory
+    from phonebridge.services.backups_service import apple_backup_roots
+    from phonebridge.ui.toolkit.backups import BackupsFlow, BackupsPanel
+
+    backups_panel = BackupsPanel()
+    toolkit.add_tool(backups_panel, "Backups")
+    backups_flow = BackupsFlow(
+        backups_panel, adb_provider,
+        roots=lambda: [work_dir / "backups", *apple_backup_roots()],
+        open_backup=demo.open_backup if demo else open_and_inventory,
+        ask_password=lambda error: ask_password(window, error),
+        choose_folder=choose_folder)
+    tools = (info_flow, files_flow, android_files_flow, apps_flow, backups_flow)
     for tool in tools[2:]:
         toolkit.phone_changed.connect(tool.show_phone)
         toolkit.refresh_clicked.connect(tool.refresh)
@@ -340,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
             tool.show_phone(toolkit.phone)
 
     def can_close() -> bool:
-        if (files_flow.busy or android_files_flow.busy) and not confirm(
+        if (files_flow.busy or android_files_flow.busy or backups_flow.busy) and not confirm(
                 "Stop copying files and quit?",
                 "Files already copied are safe. An unfinished file carries on next time."):
             return False
@@ -361,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
         move_flow.close()
         for tool in tools:
             tool.wait()
+        backups_flow.close_backup()
         backup_flow.close()
         if demo is not None:
             demo.cleanup()
