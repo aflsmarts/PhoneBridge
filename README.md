@@ -4,12 +4,16 @@ Move your photos, contacts, messages and more from an iPhone to an Android phone
 phones plugged into a Windows PC. PhoneBridge only **reads** from the iPhone and only **adds**
 files to the Android phone. It never deletes anything on either phone.
 
-> **Status:** Phase 1 of 5 (project structure and device detection). Backup and transfer
-> arrive in later phases.
+> **Status:** Phase 2 of 5 (device detection, iPhone backup and backup reading). Moving
+> data to the Android phone arrives in Phase 3.
 
 ![Both phones ready](docs/screenshots/4-ready-light.png)
 
 ![Waiting for Trust and USB debugging, dark mode](docs/screenshots/3-trust-and-allow-dark.png)
+
+![Backup in progress, dark mode](docs/screenshots/6-backup-running-dark.png)
+
+![What's in the backup](docs/screenshots/7-backup-done-light.png)
 
 ## What works today
 
@@ -22,6 +26,15 @@ files to the Android phone. It never deletes anything on either phone.
   iPhone migration (Android 12+).
 - Detects a missing Apple driver and offers to download Google's Android tools (ADB) on
   first run, after asking.
+- Backs up the iPhone to the PC with a progress bar, checking free space first. If the
+  cable comes out, the next run carries on from where it stopped instead of starting over.
+- Works with encrypted and unencrypted backups. The backup password is asked for when
+  needed, used only in memory and never saved or logged. A wrong password gets a clear
+  message and another try.
+- Can also use a backup you already made with iTunes or Apple Devices.
+- Reads the backup's index (`Manifest.db`) and shows what's inside: photos and videos,
+  contacts, calendar, messages, WhatsApp, voice memos, notes and Files-app documents, with
+  counts, sizes and what isn't included (for example iCloud-only photos).
 - Follows Windows' light or dark mode.
 - Logs to `%LOCALAPPDATA%\PhoneBridge\logs\phonebridge.log`.
 
@@ -47,6 +60,12 @@ files to the Android phone. It never deletes anything on either phone.
    Android card. PhoneBridge downloads Google's platform-tools from `dl.google.com` into
    `%LOCALAPPDATA%\PhoneBridge\tools`. If you already have `adb` on your PATH, that copy is
    used instead.
+
+### Where backups go
+
+By default backups are saved in `%LOCALAPPDATA%\PhoneBridge\work\backups`. A full iPhone
+backup can be tens of gigabytes; use **Change folder** to put it on another drive.
+PhoneBridge never deletes a backup without asking you first.
 
 ### Preparing the phones
 
@@ -77,8 +96,9 @@ window (download them from the workflow run's **Artifacts**).
 src/phonebridge/
   domain/      Pure data and user-facing messages (no device libraries, no Qt)
   devices/     Adapters: ADB wrapper, Android and iPhone detection, ADB download
-  services/    Use cases built on the domain (device monitoring; backup/transfer later)
-  ui/          PySide6: design tokens (theme.py), widgets, presenters, screens, workers
+  backup/      Reading backups: Manifest.db index, encrypted backups, data categories
+  services/    Use cases: device monitoring, creating and resuming backups
+  ui/          PySide6: design tokens (theme.py), widgets, presenters, screens/, workers
   app.py       Composition root: wires everything together
 ```
 

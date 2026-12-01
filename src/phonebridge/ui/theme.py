@@ -109,7 +109,7 @@ QFrame[class="banner"][tone="{tone.value}"] QLabel[class="banner-title"] {{ colo
     return f"""
 * {{ font-family: {font_family()}; }}
 QWidget {{ color: {p.text}; font-size: 14px; }}
-QMainWindow, QWidget#Root {{ background: {p.bg}; }}
+QMainWindow, QWidget#Root, QScrollArea#ScreenScroll, QWidget#ScreenBody {{ background: {p.bg}; }}
 
 /* Sidebar */
 QFrame#Sidebar {{ background: {p.surface_alt}; border-right: 1px solid {p.border}; }}
@@ -156,8 +156,16 @@ QPushButton[class="primary"]:hover {{ background: {p.accent_hover}; }}
 QPushButton[class="primary"]:pressed {{ background: {p.accent_pressed}; }}
 QPushButton[class="primary"]:disabled {{ background: {p.border}; color: {p.text_subtle}; }}
 QPushButton[class="link"] {{ background: transparent; border: none; color: {p.accent};
-    padding: 4px 0; text-align: left; }}
+    padding: 4px 0px; margin: 0px; min-width: 0px; text-align: left; }}
 QPushButton[class="link"]:hover {{ text-decoration: underline; }}
+QPushButton[class="link"]:disabled {{ color: {p.text_subtle}; }}
+
+/* Scroll bars */
+QScrollBar:vertical {{ background: transparent; width: 12px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: {p.border}; border-radius: 4px; min-height: 32px; }}
+QScrollBar::handle:vertical:hover {{ background: {p.text_subtle}; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
 
 /* Footer */
 QFrame#Footer {{ background: {p.surface}; border-top: 1px solid {p.border}; }}
@@ -165,6 +173,12 @@ QFrame#Footer {{ background: {p.surface}; border-top: 1px solid {p.border}; }}
 QProgressBar {{ background: {p.surface_alt}; border: none; border-radius: 4px; height: 8px;
     text-align: center; color: transparent; }}
 QProgressBar::chunk {{ background: {p.accent}; border-radius: 4px; }}
+QLineEdit {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: {RADIUS_SM}px;
+    padding: 8px 10px; selection-background-color: {p.accent}; }}
+QLineEdit:focus {{ border: 2px solid {p.focus}; padding: 7px 9px; }}
+QDialog {{ background: {p.bg}; }}
+QLabel[class="row-title"] {{ font-weight: 600; }}
+QLabel[class="row-unavailable"] {{ color: {p.text_subtle}; font-weight: 600; }}
 QToolTip {{ background: {p.surface}; color: {p.text}; border: 1px solid {p.border}; padding: 6px; }}
 {''.join(tone_rules)}
 """
