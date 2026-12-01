@@ -174,7 +174,41 @@ MULTIPLE_IPHONES = Guidance(
 )
 MULTIPLE_ANDROIDS = Guidance(
     title="More than one Android phone is connected",
-    message="Please leave only the Android phone you're moving to plugged in.",
+    message="Please leave only the Android phone you're moving to plugged in. (Moving from "
+            "one Android phone to another? Choose \"Android to Android\" above.)",
+)
+
+NEW_ANDROID_NOT_FOUND = Guidance(
+    title="Plug in the new phone too",
+    message="PhoneBridge needs both Android phones plugged into this PC, each with USB "
+            "debugging allowed.",
+    steps=(
+        "Plug the new phone in with a USB cable that carries data (not a charge-only one).",
+        "Turn on USB debugging on it the same way as on the old phone, then tap Allow when "
+        "the phone asks.",
+    ),
+)
+
+TOO_MANY_ANDROIDS = Guidance(
+    title="More than two Android phones are connected",
+    message="Please leave only the old phone and the new phone plugged in.",
+)
+
+ANDROID_TO_ANDROID_OTHER_DATA = Guidance(
+    title="Apps, messages and WhatsApp move with Google's and WhatsApp's own tools",
+    message=(
+        "Android keeps app data private to each app, so no PC program can copy it safely. "
+        "These official ways keep everything working:"
+    ),
+    steps=(
+        "Apps, texts, call history and settings: when you set up the new phone, choose "
+        "\"Copy apps & data\" and connect it to the old phone (or restore your Google "
+        "backup). Samsung phones can use Smart Switch.",
+        "WhatsApp: on the old phone, open WhatsApp > Settings > Chats > Transfer chats, and "
+        "follow the steps with both phones on the same Wi-Fi.",
+        "Contacts, calendar and photos in your Google account appear once you sign in on "
+        "the new phone. PhoneBridge copies what's saved only on the phone itself.",
+    ),
 )
 
 # --- Backups ----------------------------------------------------------------------------
@@ -277,21 +311,21 @@ CONTACTS_IMPORT = Guidance(
         "On the Android phone, choose where to save the contacts (usually your Google "
         "account, so they're backed up) and tap \"Import\" or \"OK\".",
         "If nothing opened: open the Contacts app, go to Settings (or Fix & manage) > "
-        "Import from file, and pick \"iPhone contacts.vcf\" in Download > PhoneBridge.",
+        "Import from file, and pick the contacts file (.vcf) in Download > PhoneBridge.",
     ),
 )
 
 CONTACTS_IMPORT_MANUAL = Guidance(
     title="One last step for contacts, on the Android phone",
     message=(
-        "Your contacts are saved on the Android phone as \"iPhone contacts.vcf\" in "
+        "Your contacts are saved on the Android phone as a contacts file (.vcf) in "
         "Download > PhoneBridge. Android needs you to import them yourself."
     ),
     steps=(
         "Open the Contacts app on the Android phone.",
         "Go to Settings (on some phones: Fix & manage, or Manage contacts) > Import > "
         "\".vcf file\".",
-        "Pick \"iPhone contacts.vcf\" in Download > PhoneBridge, choose your Google account "
+        "Pick the contacts file in Download > PhoneBridge, choose your Google account "
         "so they're backed up, and tap \"Import\".",
     ),
 )

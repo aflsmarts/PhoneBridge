@@ -35,6 +35,7 @@ class DemoOptions:
     android_sdk: int = 34
     cable_pull_after: int | None = None  # Pull the Android cable after N files.
     low_storage: bool = False
+    old_android: bool = False  # Also plug in an old Android phone (Android to Android).
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -48,11 +49,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                        help="Unplug the Android phone after N files (Resume plugs it back in)")
     group.add_argument("--sim-low-storage", action="store_true",
                        help="Android phone with almost no free space")
+    group.add_argument("--sim-old-android", action="store_true",
+                       help="Also plug in an old Android phone, to try Android to Android")
 
 
 def options_from(args: argparse.Namespace) -> DemoOptions:
     return DemoOptions(args.sim_encrypted, args.sim_android, args.sim_cable_pull,
-                       args.sim_low_storage)
+                       args.sim_low_storage, args.sim_old_android)
 
 
 class DemoEnvironment:
@@ -68,7 +71,15 @@ class DemoEnvironment:
         self.android = SimulatedAndroid(
             self.root / "android-sdcard", sdk=options.android_sdk,
             release=RELEASES.get(options.android_sdk, str(options.android_sdk)), faults=faults)
-        self.adb = Adb("adb", runner=self.android)
+        self.old_android = None
+        runner = self.android
+        if options.old_android:
+            from phonebridge.simulator.android import UsbHub
+            from phonebridge.simulator.old_android import make_old_phone
+
+            self.old_android = make_old_phone(self.root / "old-android-sdcard")
+            runner = UsbHub(self.old_android, self.android)
+        self.adb = Adb("adb", runner=runner)
         log.info("Demo mode: simulated phones in %s", self.root)
 
     def monitor(self) -> DeviceMonitor:
@@ -84,6 +95,8 @@ class DemoEnvironment:
         if not self.android.connected:
             log.info("Demo: plugging the Android phone back in")
         self.android.reconnect()
+        if self.old_android is not None:
+            self.old_android.reconnect()
 
     def cleanup(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)

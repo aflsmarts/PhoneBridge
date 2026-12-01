@@ -146,7 +146,10 @@ class ChooseScreen(Screen):
 
     # Rendering --------------------------------------------------------------------------
 
-    def render(self, rows: list[ChoiceRow], heic_hint: str, defaults: PhotoOptions) -> None:
+    def render(self, rows: list[ChoiceRow], heic_hint: str, defaults: PhotoOptions,
+               photo_options: bool = True) -> None:
+        """``photo_options``: the HEIC, edits and Live Photo choices (iPhone sources only)."""
+        self._photo_options = photo_options
         clear_layout(self._rows)
         self.checks.clear()
         for i, row in enumerate(rows):
@@ -158,7 +161,7 @@ class ChooseScreen(Screen):
             summary = label(row.summary, "value" if box.isEnabled() else "caption")
             self._rows.addWidget(box, i * 2, 0)
             self._rows.addWidget(summary, i * 2, 1, Qt.AlignmentFlag.AlignVCenter)
-            if row.note and box.isEnabled():
+            if row.note:
                 self._rows.addWidget(_caption(row.note), i * 2 + 1, 0, 1, 2)
         self.heic_hint.setText(heic_hint)
         whatsapp = next((r for r in rows if r.category is Category.WHATSAPP), None)
@@ -188,7 +191,7 @@ class ChooseScreen(Screen):
 
     def _update(self, *_args) -> None:
         photos_on = self._is_checked(Category.PHOTOS)
-        self.photos_card.setVisible(photos_on)
+        self.photos_card.setVisible(photos_on and getattr(self, "_photo_options", True))
         self.date_from.setEnabled(self.limit_dates.isChecked())
         self.date_to.setEnabled(self.limit_dates.isChecked())
         self.keep_originals.setEnabled(self.prefer_edited.isChecked())
@@ -209,7 +212,8 @@ class ChooseScreen(Screen):
         chosen = [c for c in self.checks if self._is_checked(c)]
         if not chosen:
             return "Choose at least one thing to move."
-        if Category.PHOTOS in chosen and not (self.include_photos.isChecked()
+        if Category.PHOTOS in chosen and self.photos_card.isVisibleTo(self) and not (
+                self.include_photos.isChecked()
                                               or self.include_videos.isChecked()):
             return "Choose photos, videos or both, or untick Photos & videos."
         if self.limit_dates.isChecked() and self.date_from.date() > self.date_to.date():

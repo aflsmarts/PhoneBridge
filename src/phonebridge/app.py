@@ -174,7 +174,9 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     transfer_flow.navigate.connect(window.go_to)
-    transfer_flow.back_to_backup.connect(lambda: window.go_to(STEP_BACKUP))
+    transfer_flow.back_to_backup.connect(
+        lambda: window.go_to(STEP_CONNECT if transfer_flow.opened is not None
+                             and transfer_flow.opened.kind == "android" else STEP_BACKUP))
     transfer_flow.finished.connect(window.close)
     poller.snapshot.connect(lambda snapshot: transfer_flow.update_android(snapshot.android))
 
@@ -198,7 +200,40 @@ def main(argv: list[str] | None = None) -> int:
         window.go_to(STEP_BACKUP)
         backup_flow.begin(snapshot.iphone)
 
-    window.connect_screen.continue_clicked.connect(go_to_backup)
+    from phonebridge.domain.routes import Route
+    from phonebridge.ui.android_start import AndroidStart
+
+    android_start = AndroidStart(adb_provider)
+
+    def on_route(route: Route) -> None:
+        window.sidebar.set_step_name(STEP_BACKUP, route.second_step)
+
+    window.connect_screen.route_changed.connect(on_route)
+
+    def go_on_from_connect() -> None:
+        screen = window.connect_screen
+        if screen.route is Route.IPHONE_TO_ANDROID:
+            go_to_backup()
+            return
+        pair = screen.android_pair()
+        if pair is None or not screen.snapshot.android_to_android_ready(screen.old_serial):
+            return
+        screen.continue_button.setEnabled(False)
+        screen.footer_text.setText("Looking through the old phone…")
+        android_start.start(*pair)
+
+    def on_old_phone_read(session, new) -> None:
+        window.connect_screen.continue_button.setEnabled(True)
+        transfer_flow.begin(session, new)
+
+    def on_old_phone_failed(item) -> None:
+        window.connect_screen.continue_button.setEnabled(True)
+        window.connect_screen.footer_text.setText(item.title)
+        QMessageBox.warning(window, item.title, item.as_text())
+
+    android_start.ready.connect(on_old_phone_read)
+    android_start.failed.connect(on_old_phone_failed)
+    window.connect_screen.continue_clicked.connect(go_on_from_connect)
 
     def can_close() -> bool:
         if not transfer_flow.busy:

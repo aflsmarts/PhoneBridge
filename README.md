@@ -1,12 +1,14 @@
 # PhoneBridge
 
-Move your photos, contacts, messages and more from an iPhone to an Android phone, with both
-phones plugged into a Windows PC. PhoneBridge only **reads** from the iPhone and only **adds**
-files to the Android phone. It never deletes anything on either phone.
+Move your photos, contacts, messages and more from an iPhone (or an old Android phone) to
+an Android phone, with both phones plugged into a Windows PC. PhoneBridge only **reads**
+from the old phone and only **adds** files to the new one. It never deletes anything on
+either phone.
 
-> **Status:** Phase 5 of 5. Every category moves: photos and videos, contacts, calendar,
-> texts and iMessages, WhatsApp, voice memos, notes and Files-app documents. There is a
-> Windows installer. Phases 6 and 7 (Android to Android, iPhone to iPhone) come next.
+> **Status:** Phase 6. iPhone to Android moves every category: photos and videos, contacts,
+> calendar, texts and iMessages, WhatsApp, voice memos, notes and Files-app documents.
+> Android to Android moves photos, files, music, recordings and phone contacts. There is a
+> Windows installer. Phase 7 (iPhone to iPhone) comes next.
 
 ## Installing on Windows
 
@@ -128,6 +130,36 @@ code-signing certificate, which the project doesn't have yet.
 - Follows Windows' light or dark mode.
 - Logs to `%LOCALAPPDATA%\PhoneBridge\logs\phonebridge.log`.
 
+## Android to Android
+
+Pick **Android to Android** at the top of the Connect screen and plug in both phones. The
+phone with the older Android version is guessed to be the old one; **Swap old and new
+phone** fixes a wrong guess. The second step then reads the old phone instead of backing up
+an iPhone.
+
+- **Photos and videos** (`DCIM`, `Pictures`, `Movies`), **downloads and documents**,
+  **music and ringtones** (`Music`, `Ringtones`, `Notifications`, `Alarms`, `Podcasts`,
+  `Audiobooks`) and **recordings** (`Recordings`, `Sounds`, `Call`) are copied to the same
+  folders on the new phone, keeping their dates, so the gallery, music player and Files app
+  show them where you expect.
+- Hidden folders are left behind: thumbnails, the gallery's trash (`.trashed-…`) and
+  half-saved files (`.pending-…`).
+- **Contacts saved on the phone or SIM** become `Download/PhoneBridge/Old phone
+  contacts.vcf`, with the same import step as for an iPhone. Contacts in a Google, Exchange,
+  WhatsApp or other syncing account are left out on purpose: they come back when you sign
+  in, and copying them would make duplicates. Some phones don't let a PC read contacts; the
+  app then explains how to export them to a `.vcf` file on the old phone instead.
+- The old phone is only read (`find`, `stat`, `adb pull` and a contacts query). Nothing is
+  written to it, and the same safety guard as everywhere else blocks any delete or move.
+- If the old phone's cable comes out, click **Resume** after plugging it back in. Nothing is
+  copied twice.
+
+What can't move over USB, and why: apps and their data (including WhatsApp chats) are
+private to each app on Android without root, so the app points to the tools that can move
+them: **Copy apps & data** when setting up a Pixel, **Smart Switch** on Samsung,
+WhatsApp's own **Transfer chats**, and Google sync for contacts, calendar and photos backed
+up to Google Photos.
+
 ## Setting up a Windows PC to run it from source
 
 1. **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/windows/).
@@ -167,6 +199,7 @@ guard. Everything stays in a temporary folder. To try the problem cases:
 | `--sim-android 28` | An Android 9 phone, so HEIC conversion is on by default. |
 | `--sim-cable-pull 3` | The Android cable comes out after 3 files. **Resume** plugs it back in. |
 | `--sim-low-storage` | An Android phone that's almost full. |
+| `--sim-old-android` | A second, older Android phone (a Galaxy S10 with photos, music, recordings and contacts) for the Android to Android route. |
 
 ### Where backups go
 
@@ -223,6 +256,11 @@ resuming) against simulated phones, in real-life situations:
   archive, that nothing lands outside PhoneBridge's own folders, and that no message or
   note text and no password reaches the log
 - every category with the cable pulled twice, then resumed
+- Android to Android: everything copied to the same folders with the same dates, hidden
+  files and app data left behind, only phone and SIM contacts copied, and the old phone
+  left untouched
+- Android to Android with the old phone unplugged, then resumed
+- Android to Android on a phone that won't let a PC read its contacts
 
 Each scenario also checks that no delete, move or uninstall command ever reached the phone.
 CI runs them on Windows and puts the report on the workflow run's summary page.
@@ -261,6 +299,9 @@ contacts and gallery apps. Before a release, test these on real devices:
 - Notes: a real NoteStore.sqlite from iOS 17 and 18 (the note format isn't documented by
   Apple).
 - Voice memos: titles on iOS 17 and 18, where the recordings database moved.
+- Android to Android: listing and pulling from Samsung, Pixel, Xiaomi and an Android 5–7
+  phone (older `find` and `stat` builds), the contacts query on each maker's contacts app
+  (some block it), and dates kept on the new phone after a media scan.
 - The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
   and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and

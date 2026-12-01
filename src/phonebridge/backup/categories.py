@@ -31,6 +31,7 @@ class Category(Enum):
     VOICE_MEMOS = "voice_memos"
     NOTES = "notes"
     FILES = "files"
+    MUSIC = "music"  # Android to Android only: an iPhone backup has no music files.
 
 
 @dataclass(frozen=True)
@@ -174,6 +175,12 @@ SPECS: tuple[CategorySpec, ...] = (
 )
 
 SPEC_BY_CATEGORY = {spec.category: spec for spec in SPECS}
+_OTHER_TITLES = {Category.MUSIC: "Music & ringtones"}  # Not in iPhone backups.
+
+
+def category_title(category: Category) -> str:
+    spec = SPEC_BY_CATEGORY.get(category)
+    return spec.title if spec else _OTHER_TITLES.get(category, category.value.title())
 
 
 @dataclass

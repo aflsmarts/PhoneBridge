@@ -28,6 +28,8 @@ class AndroidFaults:
     capacity_bytes: int = 64 * 10**9
     has_sha256sum: bool = True
     unauthorized: bool = False
+    disconnect_after_pulls: int | None = None  # Unplug the (old) phone during pull N+1.
+    contacts_readable: bool = True  # Some phones won't let ADB read contacts.
 
 
 @dataclass
@@ -44,6 +46,8 @@ class SimulatedAndroid:
     pushes: int = 0
     opened_intents: list[str] = field(default_factory=list)
     media_scans: int = 0
+    pulls: int = 0
+    contacts: list[dict[str, str]] = field(default_factory=list)  # contacts provider rows
 
     def __post_init__(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -92,6 +96,9 @@ class SimulatedAndroid:
             return RunResult(1, "", "error: no devices/emulators found")
         if args[:1] == ["push"]:
             return self._push(Path(args[1]), args[2])
+        if args[:1] == ["pull"]:
+            words = [a for a in args[1:] if a != "-a"]
+            return self._pull(words[0], Path(words[1]))
         if args[:1] == ["shell"]:
             command = args[1]
             check_shell_command_is_safe(command)  # The simulator enforces the same rule.
@@ -121,6 +128,50 @@ class SimulatedAndroid:
         os.utime(target, (stat.st_atime, stat.st_mtime))  # adb push keeps the mtime
         return RunResult(0, f"{local}: 1 file pushed, 0 skipped.\n", "")
 
+    def _pull(self, remote: str, local: Path) -> RunResult:
+        source = self.local(remote)
+        if not source.is_file():
+            return RunResult(1, "", f"adb: error: failed to stat remote object '{remote}': "
+                                    "No such file or directory")
+        self.pulls += 1
+        limit = self.faults.disconnect_after_pulls
+        if limit is not None and self.pulls > limit:
+            local.write_bytes(source.read_bytes()[:100])
+            self.connected = False
+            return RunResult(1, "", "adb: error: failed to copy: connection reset")
+        shutil.copyfile(source, local)
+        stat = source.stat()
+        os.utime(local, (stat.st_atime, stat.st_mtime))  # pull -a keeps the date
+        return RunResult(0, f"{remote}: 1 file pulled, 0 skipped.\n", "")
+
+    def _find(self, words: list[str]) -> RunResult:
+        folder = self.local(words[1])
+        if not folder.is_dir():
+            return RunResult(1, "", f"find: {words[1]}: No such file or directory")
+        fmt = words[words.index("-c") + 1] if "-c" in words else "%n"
+        shallow = "-maxdepth" in words
+        found = folder.iterdir() if shallow else folder.rglob("*")
+        lines = []
+        for p in sorted(found):
+            if not p.is_file():
+                continue
+            remote = f"{words[1].rstrip('/')}/{p.relative_to(folder).as_posix()}"
+            st = p.stat()
+            lines.append(fmt.replace("%s", str(st.st_size)).replace("%Y", str(int(st.st_mtime)))
+                         .replace("%n", remote))
+        return RunResult(0, "\n".join(lines) + ("\n" if lines else ""), "")
+
+    def _content_query(self, words: list[str]) -> RunResult:
+        if not self.faults.contacts_readable:
+            return RunResult(0, "Error while accessing provider:com.android.contacts\n"
+                                "java.lang.SecurityException: Permission Denial\n", "")
+        keys = words[words.index("--projection") + 1].split(":")
+        out = []
+        for n, row in enumerate(self.contacts):
+            values = ", ".join(f"{k}={row.get(k) if row.get(k) is not None else 'NULL'}" for k in keys)
+            out.append(f"Row: {n} {values}")
+        return RunResult(0, "\n".join(out) + "\n" if out else "No result found.\n", "")
+
     def _shell(self, words: list[str]) -> RunResult:
         program = words[0]
         if program == "getprop":
@@ -139,12 +190,7 @@ class SimulatedAndroid:
             self.local(words[-1]).mkdir(parents=True, exist_ok=True)
             return RunResult(0, "", "")
         if program == "find":
-            folder = self.local(words[1])
-            if not folder.is_dir():
-                return RunResult(1, "", f"find: {words[1]}: No such file or directory")
-            lines = [f"{p.stat().st_size}|{words[1].rstrip('/')}/{p.name}"
-                     for p in sorted(folder.iterdir()) if p.is_file()]
-            return RunResult(0, "\n".join(lines) + ("\n" if lines else ""), "")
+            return self._find(words)
         if program == "stat":
             path = self.local(words[-1])
             if not path.is_file():
@@ -162,6 +208,8 @@ class SimulatedAndroid:
             self.media_scans += 1
             return RunResult(0, "Result: Bundle[{}]\n", "")
         if program == "content" and words[1] == "query":
+            if "content://com.android.contacts/data" in words:
+                return self._content_query(words)
             return RunResult(0, "Row: 0 _id=4242\n", "")
         if program == "am":
             if words[1] == "broadcast":
@@ -176,3 +224,30 @@ def wipe(root: Path) -> None:
     """Reset the simulated phone's storage (test helper, PC-side folder only)."""
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
+
+
+class UsbHub:
+    """Several simulated phones on one PC: answers ``adb devices`` for all of them and sends
+    each ``adb -s SERIAL …`` to the right phone."""
+
+    def __init__(self, *phones: SimulatedAndroid):
+        self.phones = {p.serial: p for p in phones}
+
+    def __call__(self, args: Sequence[str], timeout: float) -> RunResult:
+        args = list(args)
+        if args[1:3] == ["devices", "-l"]:
+            lines = []
+            for phone in self.phones.values():
+                out = phone(args, timeout).stdout.splitlines()
+                lines += [line for line in out[1:] if line.strip()]
+            return RunResult(0, "List of devices attached\n" + "".join(f"{x}\n" for x in lines) + "\n", "")
+        if args[1:2] == ["-s"]:
+            phone = self.phones.get(args[2])
+            if phone is None:
+                return RunResult(1, "", f"error: device '{args[2]}' not found")
+            return phone(args, timeout)
+        if args[1:] == ["start-server"]:
+            return RunResult(0, "", "")
+        if len(self.phones) == 1:
+            return next(iter(self.phones.values()))(args, timeout)
+        return RunResult(1, "", "error: more than one device/emulator")

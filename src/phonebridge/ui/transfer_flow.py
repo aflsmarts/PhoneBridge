@@ -154,8 +154,12 @@ class TransferFlow(QObject):
 
     def begin(self, opened: OpenedBackup, android: AndroidInfo) -> None:
         self.opened, self.android = opened, android
-        self.choose.render(choice_rows(opened.stats), heic_hint(android),
-                           PhotoOptions.defaults_for(android.sdk))
+        self.choose.render(choice_rows(opened.stats, opened.kind), heic_hint(android),
+                           PhotoOptions.defaults_for(android.sdk),
+                           photo_options=opened.kind == "iphone-backup")
+        if opened.kind == "android":
+            self.choose.whatsapp_banner.show_guidance(guidance.ANDROID_TO_ANDROID_OTHER_DATA,
+                                                      Tone.INFO)
         self.navigate.emit(STEP_CHOOSE)
 
     def update_android(self, android: AndroidInfo | None) -> None:
@@ -181,8 +185,7 @@ class TransferFlow(QObject):
                  selection: Selection) -> _Prepared:  # worker thread
         plan = self.service.plan(opened, selection)
         target = self.hooks.make_target(android)
-        backup_id = opened.backup.info.udid or opened.backup.info.folder.name
-        journal = self.service.journal_for(backup_id, android.serial)
+        journal = self.service.journal_for(opened.source_id, android.serial)
         try:
             free = target.free_bytes()
         except AdbError as exc:
@@ -199,9 +202,8 @@ class TransferFlow(QObject):
     def _on_prepared(self, prepared: _Prepared) -> None:
         self.prepared = prepared
         assert self.opened is not None and self.android is not None and self.selection
-        info = self.opened.backup.info
         self.review.render(
-            device_line(info.device_name, None, info.ios_version, "iOS"),
+            device_line(*self.opened.describe()),
             device_line(None, self.android.display_model, self.android.android_version, "Android"),
             review_rows(prepared.plan, self.selection.photos),
             space_line(prepared.plan, prepared.free),
@@ -316,12 +318,12 @@ class TransferFlow(QObject):
         self.done.show_whatsapp(
             guidance.whatsapp_archive_ready(plan.whatsapp.folder)
             if plan and plan.whatsapp and reached(f"{WHATSAPP_STYLE.prefix}:index") else None)
-        folder = self.opened.backup.info.folder if self.opened else None
+        folder = self.opened.pc_folder if self.opened else None
         self.done.show_backup(backup_note(str(folder)) if folder and folder.exists() else None)
         self.navigate.emit(STEP_DONE)
 
     def _save_report(self, report: TransferReport) -> Path | None:
-        source = (self.opened.backup.info.device_name if self.opened else None) or "iPhone"
+        source = self.opened.device_name if self.opened else "iPhone"
         destination = self.android.display_model if self.android else "Android phone"
         try:
             path = write_html_report(report, self.hooks.reports_dir, source, destination)

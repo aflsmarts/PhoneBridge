@@ -68,6 +68,22 @@ class DeviceSnapshot:
             return guidance.MULTIPLE_ANDROIDS
         return result.devices[0].guidance
 
+    def android_pair(self, old_serial: str | None = None) -> tuple[AndroidInfo, AndroidInfo] | None:
+        """(old, new) when exactly two Android phones are plugged in. The old one is the
+        phone the user picked (``old_serial``); otherwise the one on the older Android
+        version (a good first guess), and the user can swap them."""
+        phones = sorted(self.android_result.devices, key=lambda p: (p.sdk or 0, p.serial))
+        if len(phones) != 2:
+            return None
+        if old_serial is not None and phones[1].serial == old_serial:
+            phones.reverse()
+        return phones[0], phones[1]
+
+    def android_to_android_ready(self, old_serial: str | None = None) -> bool:
+        pair = self.android_pair(old_serial)
+        return (self.android_result.problem is None and pair is not None
+                and all(p.status is AndroidStatus.READY for p in pair))
+
     @property
     def readiness(self) -> Readiness:
         ok = (

@@ -179,6 +179,11 @@ QPushButton[class="link"] {{ background: transparent; border: none; color: {p.ac
     padding: 4px 0px; margin: 0px; min-width: 0px; text-align: left; }}
 QPushButton[class="link"]:hover {{ text-decoration: underline; }}
 QPushButton[class="link"]:disabled {{ color: {p.text_subtle}; }}
+QPushButton[class="segment"] {{ border-radius: 16px; padding: 6px 16px; font-weight: 600;
+    background: transparent; color: {p.text_muted}; border: 1px solid {p.border}; }}
+QPushButton[class="segment"]:hover {{ background: {p.surface_alt}; }}
+QPushButton[class="segment"]:checked {{ background: {p.accent}; color: {p.accent_text};
+    border: 1px solid {p.accent}; }}
 
 /* Scroll bars */
 QScrollBar:vertical {{ background: transparent; width: 12px; margin: 2px; }}

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 
-from phonebridge.backup.categories import SPEC_BY_CATEGORY, Category, CategoryStats, format_size
+from phonebridge.backup.categories import Category, CategoryStats, category_title, format_size
 from phonebridge.domain.devices import AndroidInfo
 from phonebridge.transfer.calendar import CALENDAR_DEST_DIR
 from phonebridge.transfer.contacts import CONTACTS_DEST_DIR
@@ -26,14 +26,17 @@ class ChoiceRow:
     default_checked: bool
 
 
-def choice_rows(stats: dict[Category, CategoryStats]) -> list[ChoiceRow]:
+def choice_rows(stats: dict[Category, CategoryStats],
+                source_kind: str = "iphone-backup") -> list[ChoiceRow]:
     rows = []
     for item in stats.values():
         spec = item.spec
         if not item.available:
-            summary = "Not in this backup"
+            summary = "Not in this backup" if source_kind == "iphone-backup" else "None on this phone"
         elif spec.database:
             summary = "Found in the backup"
+        elif not item.bytes:
+            summary = f"{item.items:,} {spec.unit}"
         else:
             summary = f"{item.items:,} {spec.unit} · {format_size(item.bytes)}"
         rows.append(ChoiceRow(spec.category, spec.title, summary, spec.limitations,
@@ -76,8 +79,27 @@ def _archive_detail(summary, size: int, what: str) -> str:
     return detail
 
 
+def _same_folder_rows(plan: TransferPlan) -> list[ReviewRow]:
+    """Android to Android: files keep the old phone's folders."""
+    rows = []
+    if plan.contacts:
+        rows.append(ReviewRow(plan.titles.get(Category.CONTACTS, "Contacts"), (
+            f"{_plural(len(plan.contacts), 'contact')}, saved to {shown(CONTACTS_DEST_DIR)} on "
+            "the new phone. You'll confirm the import on the phone. Contacts in your Google "
+            "account come back by themselves when you sign in.")))
+    for category in (Category.FILES, Category.VOICE_MEMOS, Category.MUSIC, Category.PHOTOS):
+        count = plan.count(category)
+        if count:
+            rows.append(ReviewRow(plan.titles.get(category, category_title(category)), (
+                f"{_plural(count, 'file')}, about {format_size(plan.bytes_for(category))}, into "
+                "the same folders as on the old phone.")))
+    return rows
+
+
 def review_rows(plan: TransferPlan, options: PhotoOptions) -> list[ReviewRow]:
     """One row per category, in the order they'll be copied."""
+    if plan.locations:
+        return _same_folder_rows(plan)
     rows = []
     if plan.contacts:
         rows.append(ReviewRow(
@@ -155,7 +177,9 @@ def where_rows(plan: TransferPlan | None, report: TransferReport) -> list[Review
     for category in Category:
         if category not in there:
             continue
-        if category in archives:
+        if plan and category in plan.locations:
+            where = plan.locations[category]
+        elif category in archives:
             summary = archives[category]
             if summary is None:
                 continue
@@ -167,7 +191,8 @@ def where_rows(plan: TransferPlan | None, report: TransferReport) -> list[Review
                       "the lock on the iPhone and run PhoneBridge again to bring them over")
             if plan.locked_notes == 1:
                 where = where.replace("weren't", "wasn't")
-        rows.append(ReviewRow(SPEC_BY_CATEGORY[category].title, where))
+        rows.append(ReviewRow(plan.titles.get(category) if plan and category in plan.titles
+                              else category_title(category), where))
     return rows
 
 

@@ -293,7 +293,7 @@ def load_contacts(backup, work_dir: Path) -> list[Contact]:
         images.unlink(missing_ok=True)
 
 
-def build_contacts_item(contacts: list[Contact]):
+def build_contacts_item(contacts: list[Contact], file_name: str = CONTACTS_FILE_NAME):
     from phonebridge.backup.categories import Category
     from phonebridge.transfer.models import TransferItem
 
@@ -313,7 +313,7 @@ def build_contacts_item(contacts: list[Contact]):
         category=Category.CONTACTS,
         label=f"{len(contacts):,} contacts",
         dest_dir=CONTACTS_DEST_DIR,
-        dest_name=CONTACTS_FILE_NAME,
+        dest_name=file_name,
         estimated_bytes=size,
         prepare=prepare,
         note=f"{len(contacts):,} contacts saved as a vCard file",
