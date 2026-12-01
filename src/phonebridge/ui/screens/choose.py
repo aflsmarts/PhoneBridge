@@ -152,6 +152,7 @@ class ChooseScreen(Screen):
         for i, row in enumerate(rows):
             box = _check(row.title, row.default_checked, row=True)
             box.setEnabled(row.available)
+            box.setAccessibleDescription(" ".join(filter(None, (row.summary, row.note))))
             box.toggled.connect(self._update)
             self.checks[row.category] = box
             summary = label(row.summary, "value" if box.isEnabled() else "caption")

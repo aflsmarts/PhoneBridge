@@ -316,3 +316,29 @@ def test_phase5_categories_journey(qtbot, harness, tmp_path):
     titles = [where.itemAtPosition(r, 0).widget().text() for r in range(where.rowCount())
               if where.itemAtPosition(r, 0)]
     assert titles == ["Calendar", "Messages", "Voice memos", "Notes", "Files app documents"]
+
+
+def test_keyboard_enter_and_alt_left(qtbot, harness):
+    from PySide6.QtCore import Qt
+
+    h = harness()
+    h.flow.begin(h.opened, h.android)
+    with qtbot.waitActive(h.choose):
+        h.choose.show()
+        h.choose.activateWindow()
+    h.choose.checks[Category.PHOTOS].setFocus()
+    back = []
+    h.flow.back_to_backup.connect(lambda: back.append(True))
+    qtbot.keyClick(h.choose.checks[Category.PHOTOS], Qt.Key.Key_Left, Qt.KeyboardModifier.AltModifier)
+    assert back == [True]
+    qtbot.keyClick(h.choose.checks[Category.PHOTOS], Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: h.review.stage is not ReviewStage.PLANNING, timeout=20_000)
+    assert h.steps[-1] == STEP_REVIEW
+
+
+def test_names_from_the_backup_are_never_html(qtbot):
+    from PySide6.QtCore import Qt
+
+    from phonebridge.ui.widgets import label
+
+    assert label("<b>Sam</b>").textFormat() == Qt.TextFormat.PlainText
