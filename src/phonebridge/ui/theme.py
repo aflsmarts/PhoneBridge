@@ -149,6 +149,7 @@ QLabel[class="section-label"] {{ color: {p.text_subtle}; font-size: 11px; font-w
 /* Typography */
 QLabel[class="h1"] {{ font-size: 26px; font-weight: 700; }}
 QLabel[class="h2"] {{ font-size: 17px; font-weight: 600; }}
+QLabel[class="body-strong"] {{ font-weight: 600; }}
 QLabel[class="body-muted"] {{ color: {p.text_muted}; }}
 QLabel[class="caption"] {{ color: {p.text_subtle}; font-size: 12px; }}
 QLabel[class="overline"] {{ color: {p.text_subtle}; font-size: 11px; font-weight: 600;

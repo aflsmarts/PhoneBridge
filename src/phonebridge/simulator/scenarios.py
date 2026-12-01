@@ -1241,6 +1241,73 @@ def scenario_bloatware(root: Path) -> ScenarioResult:
     return r
 
 
+def scenario_troubleshooting(root: Path) -> ScenarioResult:
+    from phonebridge.devices.android import AndroidDetector
+    from phonebridge.domain.devices import IPhoneStatus
+    from phonebridge.services.connection_doctor import ConnectionDoctor, Fix, Status, diagnose
+    from phonebridge.services.device_info_service import PhoneRef
+    from phonebridge.services.device_monitor import DeviceMonitor
+    from phonebridge.services.health_check import HealthCheckService
+    from phonebridge.services.logs_service import LogsService
+    from phonebridge.services.recovery_helpers import IPHONE_LEFT_RECOVERY, RecoveryHelpers
+    from phonebridge.transfer.target import DeviceDisconnected
+
+    r = ScenarioResult("Toolkit: troubleshooting", "An iPhone waiting for Trust and an Android "
+                       "phone not yet allowed are fixed from the connection doctor; health "
+                       "check, logs with a cable pull, and recovery restarts.")
+    phone = SimulatedAndroid(root / "phone", serial="TS1",
+                             faults=AndroidFaults(unauthorized=True))
+    adb = Adb("adb", runner=phone)
+    iphone = SimulatedIPhone()
+    iphone.status = IPhoneStatus.WAITING_FOR_TRUST
+    monitor = DeviceMonitor(iphone, AndroidDetector(lambda: adb))
+    findings = diagnose(monitor.poll(), True)
+    fixes = [f.fix for f in findings if f.status is Status.PROBLEM]
+    r.check("Both problems found, each with a fix", fixes == [Fix.ASK_TRUST, Fix.RESTART_ADB])
+    doctor = ConnectionDoctor(lambda: adb, iphone, lambda _u: None)
+    for finding in findings:
+        if finding.fix is not None:
+            doctor.apply(finding)
+    r.check("After the fixes every check passes",
+            all(f.status is Status.OK for f in diagnose(monitor.poll(), True)))
+
+    android_ref = PhoneRef("android", phone.serial, "Pixel 6a")
+    iphone_ref = PhoneRef("iphone", iphone.udid, iphone.name)
+    health = HealthCheckService(lambda: adb, iphone, iphone)
+    report = health.check(android_ref)
+    r.check("Android health check names the crashing app and the battery hog",
+            {"com.spotify.music keeps crashing", "com.spotify.music uses the most battery"}
+            <= {i.title for i in report.issues})
+    r.check("iPhone health check counts crash reports and says what USB can't show",
+            health.check(iphone_ref).crash_report_count == 4)
+
+    logs = LogsService(lambda: adb, iphone, root / "logs")
+    iphone.connected = False
+    try:
+        logs.save(iphone_ref, 5)
+        r.check("Unplugged iPhone reported", False)
+    except DeviceDisconnected:
+        r.check("Unplugged iPhone reported", True)
+    iphone.connected = True
+    saved = logs.save(iphone_ref, 5)
+    r.check("Crash reports copied, still on the iPhone",
+            saved.crash_reports == 4 and len(iphone.crash_files) == 4)
+    android_logs = logs.save(android_ref)
+    r.check("Android log, crashes and freezes saved to the PC", len(android_logs.files) == 3)
+
+    helpers = RecoveryHelpers(lambda: adb, iphone)
+    helpers.android_restart(phone.serial, "bootloader", user_confirmed=True)
+    iphone.in_recovery = True
+    r.check("Restarts only, nothing erased",
+            phone.reboots == ["bootloader"]
+            and helpers.iphone_leave_recovery(user_confirmed=True) is IPHONE_LEFT_RECOVERY
+            and iphone.writes == 0 and not phone.files())
+    bad = [c for c in phone.shell_log if any(w in f" {c} " for w in DESTRUCTIVE_WORDS)
+           or c.startswith("logcat -c")]
+    r.check("Nothing was deleted or cleared on the phone", not bad, "; ".join(bad))
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -1269,6 +1336,7 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_android_files_and_apps,
     scenario_backups_apks_screenshots,
     scenario_bloatware,
+    scenario_troubleshooting,
 ]
 
 

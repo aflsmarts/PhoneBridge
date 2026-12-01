@@ -10,8 +10,8 @@ either phone.
 > Android to Android moves photos, files, music, recordings and phone contacts. iPhone to
 > iPhone backs up the old iPhone and guides Quick Start, or restores the backup onto a new
 > iPhone that isn't set up yet. There is a Windows installer. Version 2 (the phone toolkit)
-> is under way: Device info, Files on iPhone, Files on Android, Apps, Backups and
-> Preinstalled apps (Android) are in.
+> is under way: Device info, Files on iPhone, Files on Android, Apps, Backups,
+> Preinstalled apps (Android), Troubleshoot and Connection doctor are in.
 
 ## Installing on Windows
 
@@ -287,6 +287,38 @@ It is hidden until you tick "I understand", and it is careful on purpose:
 - After each change PhoneBridge reads the app's state back from the phone instead of
   trusting pm's message. Apps the phone protects are reported as not changed.
 
+### Connection doctor
+
+Works even when no phone is ready. It lists what PhoneBridge can see: Apple's driver, each
+iPhone's Trust state, the Android tools, and each Android phone's USB debugging state. Where
+it can help, there's a fix button:
+
+- **Restart Android tools** restarts ADB on the PC, so a phone asks to allow USB debugging
+  again and an "offline" phone usually comes back.
+- **Ask the iPhone again** shows "Trust This Computer?" again.
+- **Open the download page** opens the page for Apple's driver or the phone maker's USB
+  driver. *Windows:* PhoneBridge can't install drivers silently, so you install them from
+  there.
+- **iPhone stuck in recovery mode:** "Start the iPhone normally" turns auto-boot on and
+  restarts it. Nothing is restored or erased. It needs Apple's recovery-mode driver, so it
+  may not work on every PC.
+
+### Troubleshoot
+
+- **Health check** (read-only): storage almost full and the biggest folders, a worn or hot
+  battery, and on Android the apps that crash or freeze (`dumpsys dropbox`) and use the most
+  battery (`dumpsys batterystats`). Over USB an iPhone only shares storage, battery and
+  crash reports, with no per-app battery use, and the report says so.
+- **Logs and crash reports:** saves `logcat -d`, crash and freeze entries (Android), or the
+  iPhone's crash reports and N seconds of its system log, to
+  `Documents\PhoneBridge logs`. Crash reports are copied, never cleared (`logcat -c` is
+  blocked by the ADB guard). Logs can hold personal data, so the tab warns before you share
+  them, and nothing is uploaded.
+- **Restart into recovery or the bootloader** (Android, after confirming): `adb reboot
+  recovery` / `adb reboot bootloader`, with steps for leaving without picking a wipe
+  option. Safe mode is guided button steps, since there's no reliable ADB command for it.
+  No restore, erase, wipe, flashing or factory reset, ever.
+
 ## Setting up a Windows PC to run it from source
 
 1. **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/windows/).
@@ -464,6 +496,11 @@ contacts and gallery apps. Before a release, test these on real devices:
   Xiaomi (MIUI/HyperOS), Oppo/Realme and Pixel phones on Android 8 to 15, and Turn off on an
   Android 6/7 phone; check which packages each maker protects and that the core list hides
   every launcher and keyboard they ship.
+- Troubleshooting: the Trust prompt coming back after "Ask the iPhone again" (and after
+  "Don't Trust"), ADB restart bringing back an "unauthorized" Samsung and Xiaomi, `dumpsys
+  dropbox` and `batterystats` output on Android 8 to 15 (some makers hide them), `du` on
+  Android 11+ scoped storage, iPhone crash report copy and syslog on iOS 17 and 18, and
+  leaving recovery mode with the Apple Devices app's driver on Windows 10 and 11.
 - The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
   and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and

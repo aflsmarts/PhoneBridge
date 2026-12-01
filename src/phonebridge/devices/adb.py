@@ -150,6 +150,8 @@ def check_shell_command_is_safe(command: str) -> None:
             raise UnsafeCommandError(f"Refusing to run package command: {command!r}")
         if program == "content" and len(words) > 1 and words[1] in {"delete", "update", "insert"}:
             raise UnsafeCommandError(f"Refusing to change content providers: {command!r}")
+        if program == "logcat" and any(w in {"-c", "--clear", "-C"} for w in words[1:]):
+            raise UnsafeCommandError(f"Refusing to clear the phone's logs: {command!r}")
         if program == "find" and any(w in {"-delete", "-exec", "-execdir", "-ok"} for w in words):
             if "-delete" in words or not _find_exec_is_stat(words):
                 raise UnsafeCommandError(f"Refusing find with actions: {command!r}")
@@ -303,6 +305,24 @@ class Adb:
         command = package_change_command(action, package)
         log.info("Package change on %s: %s", serial, command)
         return self.run("shell", command, serial=serial, timeout=60)
+
+    REBOOT_MODES = frozenset({"recovery", "bootloader"})
+
+    def reboot_into(self, serial: str, mode: str, *, user_confirmed: bool) -> RunResult:
+        """Restart the phone into its recovery menu or bootloader. Only a restart: nothing
+        is erased, and PhoneBridge never sends a wipe, flash or unlock command."""
+        if not user_confirmed:
+            raise PermissionError("Restarting the phone needs the user's confirmation")
+        if mode not in self.REBOOT_MODES:
+            raise UnsafeCommandError(f"Refusing reboot mode {mode!r}")
+        log.info("Restarting %s into %s", serial, mode)
+        return self.run("reboot", mode, serial=serial, timeout=30)
+
+    def restart_server(self) -> None:
+        """Restart ADB on the PC (not the phone). Phones then ask to allow USB debugging
+        again if they hadn't been allowed."""
+        self.run("kill-server", timeout=30)
+        self.start_server()
 
     def getprops(self, serial: str) -> dict[str, str]:
         result = self.shell(serial, "getprop")
