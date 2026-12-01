@@ -63,7 +63,7 @@ def unique_name(name: str, taken: set[str]) -> str:
         n += 1
 
 
-def _same_file_on_phone(name: str, size: int, existing: dict[str, int]) -> str | None:
+def same_file_on_phone(name: str, size: int, existing: dict[str, int]) -> str | None:
     """A file already on the phone that is this one: same name (or our "name (n)" variant
     of it, from an earlier run that found a different file under the plain name) and the
     same size."""
@@ -197,7 +197,7 @@ class TransferEngine:
 
         if ours and ours.rsplit("/", 1)[-1] in existing:
             name = ours.rsplit("/", 1)[-1]  # Our own unfinished copy: finish it.
-        elif (same := _same_file_on_phone(name, size, existing)) is not None:
+        elif (same := same_file_on_phone(name, size, existing)) is not None:
             remote_same = f"{item.dest_dir.rstrip('/')}/{same}"
             reason = "Already on the phone"
             self.journal.record(JournalEntry(item.item_id, "skipped", remote_same, size, reason))

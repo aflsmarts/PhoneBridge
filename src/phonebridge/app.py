@@ -103,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         backup_backend = demo.iphone
         restore_backend = demo.iphone
         info_backend = demo.iphone
+        files_backend = demo.iphone_files
         work_dir = demo.work_dir
         adb_provider = lambda: demo.adb  # noqa: E731
     else:
@@ -115,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
         from phonebridge.devices.iphone_info import PyMobileDeviceInfoBackend
 
         info_backend = PyMobileDeviceInfoBackend()
+        from phonebridge.devices.iphone_files import PyMobileDeviceFilesBackend
+
+        files_backend = PyMobileDeviceFilesBackend()
         work_dir = default_work_dir()
 
     window = MainWindow(log_path=str(log_path))
@@ -287,10 +291,28 @@ def main(argv: list[str] | None = None) -> int:
     info_flow = DeviceInfoFlow(info_panel, DeviceInfoService(info_backend, adb_provider))
     toolkit.phone_changed.connect(info_flow.show_phone)
     toolkit.refresh_clicked.connect(info_flow.refresh)
+
+    from phonebridge.services.iphone_files_service import IPhoneFilesService
+    from phonebridge.ui.toolkit.iphone_files import IPhoneFilesFlow, IPhoneFilesPanel
+
+    files_panel = IPhoneFilesPanel()
+    toolkit.add_tool(files_panel, "Files on iPhone", kinds=("iphone",))
+    files_flow = IPhoneFilesFlow(
+        files_panel, IPhoneFilesService(files_backend),
+        choose_files=lambda: [Path(p) for p in QFileDialog.getOpenFileNames(
+            window, "Choose files to add to the iPhone")[0]],
+        choose_folder=choose_folder)
+    toolkit.phone_changed.connect(files_flow.show_phone)
+    toolkit.refresh_clicked.connect(files_flow.refresh)
     if toolkit.phone is not None:
         info_flow.show_phone(toolkit.phone)
+        files_flow.show_phone(toolkit.phone)
 
     def can_close() -> bool:
+        if files_flow.busy and not confirm(
+                "Stop copying files and quit?",
+                "Files already copied are safe. An unfinished file carries on next time."):
+            return False
         if move_flow.busy:
             return confirm("Stop restoring and quit?",
                            "The new iPhone is still being restored. If you quit now, it goes "
@@ -307,6 +329,7 @@ def main(argv: list[str] | None = None) -> int:
         transfer_flow.close()
         move_flow.close()
         info_flow.wait()
+        files_flow.wait()
         backup_flow.close()
         if demo is not None:
             demo.cleanup()

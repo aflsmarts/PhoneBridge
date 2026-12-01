@@ -10,7 +10,7 @@ either phone.
 > Android to Android moves photos, files, music, recordings and phone contacts. iPhone to
 > iPhone backs up the old iPhone and guides Quick Start, or restores the backup onto a new
 > iPhone that isn't set up yet. There is a Windows installer. Version 2 (the phone toolkit)
-> is under way: the Device info tab is in.
+> is under way: the Device info and Files on iPhone tabs are in.
 
 ## Installing on Windows
 
@@ -215,6 +215,22 @@ Model, software version, storage and battery for an iPhone or an Android phone:
 - Replaced or non-genuine parts can't be read reliably over USB from either phone. For an
   iPhone, the tab points to Settings > General > About > Parts and Service History.
 
+### Files on iPhone
+
+Add files from the PC to iPhone apps, or copy them back to the PC. Only apps that share
+files with a computer can take them (the same ones Apple Devices lists under Files, such as
+VLC, Documents by Readdle or Word).
+
+- **Add-only.** A name that's taken gets a new one (`Trailer (2).mp4`), and a file that's
+  already there (same name and size) is skipped. Nothing on the iPhone is replaced or
+  deleted.
+- Each file is written under a private unfinished name first, checked by size, then given
+  its real name. If the cable comes out, adding the same file again carries on where it
+  stopped.
+- Copying to the PC never replaces a file on the PC either.
+- Photos can't be added to the Photos library from a PC this way. The tab explains the
+  options: Apple Devices photo sync, iCloud Photos, or saving from an app.
+
 ## Setting up a Windows PC to run it from source
 
 1. **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/windows/).
@@ -323,6 +339,8 @@ resuming) against simulated phones, in real-life situations:
   state can't be read, or that is really the old iPhone, and setup finished after the screen
   last looked
 - iPhone to iPhone with the cable pulled during the restore, then restored again
+- Toolkit files to an iPhone app: a taken name, a cable pull half-way through a big file
+  (resumed), files already there, and copying back to the PC
 - Toolkit device info for an iPhone, an Android 14 phone and an Android 10 phone without a
   cycle count, checking that only read commands are sent and serial numbers stay hidden
 
@@ -373,6 +391,9 @@ contacts and gallery apps. Before a release, test these on real devices:
 - Device info: battery health and cycle count on iPhones from iOS 15 to 18 (compare with
   Settings > Battery), and `dumpsys battery` / `/sys/class/power_supply` on Samsung,
   Pixel and Xiaomi phones, including ones that report capacity in odd units.
+- Files on iPhone: VLC, Documents and Word on iOS 17 and 18 (house_arrest `VendDocuments`),
+  appending to a part file after a cable pull, and that the renamed file appears in the app
+  and in the Files app's "On My iPhone".
 - The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
   and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and

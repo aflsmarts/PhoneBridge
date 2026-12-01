@@ -48,10 +48,20 @@ class ToolkitScreen(Screen):
         self.body.addWidget(self.tabs, 1)
         self.footer_text.setText("Read-only unless a tool says otherwise.")
         self._phones: list[PhoneRef] | None = None  # None: not rendered yet.
+        self._kinds: dict[QWidget, tuple[str, ...]] = {}
         self.set_phones([])
 
-    def add_tool(self, widget: QWidget, title: str) -> None:
+    def add_tool(self, widget: QWidget, title: str, kinds: tuple[str, ...] = ("iphone", "android")) -> None:
+        """Add a tab; it shows only while the picked phone is one of ``kinds``."""
         self.tabs.addTab(widget, title)
+        self._kinds[widget] = kinds
+        self._update_tabs()
+
+    def _update_tabs(self) -> None:
+        phone = self.phone
+        for index in range(self.tabs.count()):
+            kinds = self._kinds.get(self.tabs.widget(index), ())
+            self.tabs.setTabVisible(index, phone is None or phone.kind in kinds)
 
     @property
     def phone(self) -> PhoneRef | None:
@@ -77,7 +87,9 @@ class ToolkitScreen(Screen):
         self.empty.show_guidance(None if phones else NO_PHONE, Tone.INFO)
         self.tabs.setVisible(bool(phones))
         if self.phone != current:
+            self._update_tabs()
             self.phone_changed.emit(self.phone)
 
     def _on_index(self, _index: int) -> None:
+        self._update_tabs()
         self.phone_changed.emit(self.phone)

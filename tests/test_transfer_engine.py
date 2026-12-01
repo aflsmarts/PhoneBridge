@@ -11,7 +11,7 @@ from phonebridge.transfer.engine import (
     NotEnoughSpace,
     TransferEngine,
     TransferInterrupted,
-    _same_file_on_phone,
+    same_file_on_phone,
     unique_name,
 )
 from phonebridge.transfer.journal import Journal, JournalEntry
@@ -220,11 +220,11 @@ def test_unique_name():
     assert unique_name("README", {"README"}) == "README (2)"
 
 
-def test_same_file_on_phone_only_matches_numbered_variants():
-    assert _same_file_on_phone("a.jpg", 4, {"a (12).jpg": 4}) == "a (12).jpg"
-    assert _same_file_on_phone("a.jpg", 4, {"a (x).jpg": 4}) is None
-    assert _same_file_on_phone("a.jpg", 4, {"ab (2).jpg": 4}) is None
-    assert _same_file_on_phone("a.jpg", 4, {"a (2).jpg": 5}) is None
+def testsame_file_on_phone_only_matches_numbered_variants():
+    assert same_file_on_phone("a.jpg", 4, {"a (12).jpg": 4}) == "a (12).jpg"
+    assert same_file_on_phone("a.jpg", 4, {"a (x).jpg": 4}) is None
+    assert same_file_on_phone("a.jpg", 4, {"ab (2).jpg": 4}) is None
+    assert same_file_on_phone("a.jpg", 4, {"a (2).jpg": 5}) is None
 
 
 def test_journal_ignores_a_torn_last_line(tmp_path):

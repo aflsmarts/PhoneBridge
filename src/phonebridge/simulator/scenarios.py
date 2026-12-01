@@ -1012,6 +1012,63 @@ def scenario_device_info(root: Path) -> ScenarioResult:
     return r
 
 
+def scenario_iphone_files(root: Path) -> ScenarioResult:
+    from phonebridge.services.iphone_files_service import (
+        PART_PREFIX,
+        FilesInterrupted,
+        IPhoneFilesService,
+        SharingApp,
+    )
+    from phonebridge.simulator.iphone_files import SimulatedIPhoneFiles
+
+    r = ScenarioResult("Toolkit: files to an iPhone app", "Films and documents go from the PC "
+                       "into VLC on the iPhone. One name is already taken, the cable comes out "
+                       "half-way through a big file, and a file is copied back to the PC.")
+    phone = SimulatedIPhoneFiles(root / "iphone")
+    service = IPhoneFilesService(phone)
+    vlc = SharingApp("org.videolan.vlc-ios", "VLC")
+    pc = root / "pc"
+    pc.mkdir()
+    (phone.folder(vlc.bundle_id) / "Trailer.mp4").write_bytes(b"the user's own trailer")
+    files = []
+    for name, data in (("Trailer.mp4", b"a different trailer"), ("Lecture.mp4", b"L" * 2_000_000),
+                       ("Notes.pdf", b"%PDF-1.7" + b"n" * 5000)):
+        (pc / name).write_bytes(data)
+        files.append(pc / name)
+    apps = asyncio.run(service.apps("U"))
+    r.check("Apps that take files are listed", [a.name for a in apps] == ["Documents", "VLC", "Word"])
+    phone.disconnect_after_bytes = 1_000_000
+    try:
+        asyncio.run(service.add("U", vlc, files, lambda _p: None))
+        r.check("Disconnect reported", False, "no error raised")
+    except FilesInterrupted as exc:
+        r.check("Disconnect reported; files before it are safe",
+                [x.status for x in exc.report.results] == ["added", "failed"])
+    phone.reconnect()
+    report = asyncio.run(service.add("U", vlc, files, lambda _p: None))
+    on_phone = phone.files(vlc.bundle_id)
+    r.check("The user's own file with the same name is untouched",
+            on_phone["Trailer.mp4"] == b"the user's own trailer")
+    r.check("The new file went alongside with a new name",
+            on_phone.get("Trailer (2).mp4") == b"a different trailer")
+    r.check("The big file carried on from where the cable came out",
+            on_phone.get("Lecture.mp4") == files[1].read_bytes()
+            and any(line.startswith("append") and not line.endswith(" from 0")
+                    for line in phone.log))
+    r.check("Every file arrived whole and nothing was added twice",
+            sorted(on_phone) == ["Lecture.mp4", "Notes.pdf", "Trailer (2).mp4", "Trailer.mp4"]
+            and [x.status for x in report.results] == ["already there", "added", "added"])
+    r.check("No unfinished part files are left", not any(n.startswith(PART_PREFIX) for n in on_phone))
+    back = pc / "from iphone"
+    asyncio.run(service.copy_to_pc("U", vlc, ["Trailer.mp4"], back, lambda _p: None))
+    r.check("Copying back to the PC works", (back / "Trailer.mp4").read_bytes()
+            == b"the user's own trailer")
+    writes = [line for line in phone.log if line.startswith(("append", "rename"))]
+    r.check("Only PhoneBridge's own part files were written or renamed",
+            all(PART_PREFIX in line.split()[1] for line in writes), "; ".join(writes))
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -1036,6 +1093,7 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_iphone_restore_refused,
     scenario_iphone_restore_cable_pull,
     scenario_device_info,
+    scenario_iphone_files,
 ]
 
 
