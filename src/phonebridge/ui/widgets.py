@@ -1,0 +1,248 @@
+"""Reusable, theme-aware building blocks. Screens compose these; they hold no app logic."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from phonebridge.domain.guidance import Guidance
+from phonebridge.ui import theme
+from phonebridge.ui.theme import Tone
+
+
+def styled(widget: QWidget, cls: str, **props: str) -> QWidget:
+    """Tag a widget with a design-system class (and optional properties) and re-polish it."""
+    widget.setProperty("class", cls)
+    for key, value in props.items():
+        widget.setProperty(key, value)
+    repolish(widget)
+    return widget
+
+
+def repolish(widget: QWidget) -> None:
+    style = widget.style()
+    style.unpolish(widget)
+    style.polish(widget)
+    widget.update()
+
+
+def label(text: str = "", cls: str | None = None, wrap: bool = False) -> QLabel:
+    lbl = QLabel(text)
+    if cls:
+        styled(lbl, cls)
+    lbl.setWordWrap(wrap)
+    lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return lbl
+
+
+def divider() -> QFrame:
+    line = QFrame()
+    styled(line, "divider")
+    return line
+
+
+class StatusPill(QLabel):
+    def __init__(self, text: str = "", tone: Tone = Tone.NEUTRAL):
+        super().__init__(text)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        styled(self, "pill", tone=tone.value)
+
+    def set_status(self, text: str, tone: Tone) -> None:
+        self.setText(text)
+        self.setProperty("tone", tone.value)
+        self.setAccessibleName(f"Status: {text}")
+        repolish(self)
+
+
+class PhoneGlyph(QWidget):
+    """A simple drawn phone outline. ``kind`` is "iphone" or "android"."""
+
+    def __init__(self, kind: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.kind = kind
+        self.tone = Tone.NEUTRAL
+        self.setFixedSize(QSize(44, 64))
+
+    def set_tone(self, tone: Tone) -> None:
+        self.tone = tone
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt naming
+        palette = theme.current()
+        fg, soft = palette.tones[self.tone]
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        body = QRectF(5, 2, 34, 60)
+        painter.setPen(QPen(QColor(fg), 2))
+        painter.setBrush(QColor(soft))
+        painter.drawRoundedRect(body, 8, 8)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(fg))
+        if self.kind == "iphone":
+            painter.drawRoundedRect(QRectF(16, 7, 12, 4), 2, 2)  # Dynamic Island
+        else:
+            painter.drawEllipse(QRectF(20, 7, 4, 4))  # Punch-hole camera
+        painter.drawRoundedRect(QRectF(16, 54, 12, 2), 1, 1)
+        painter.end()
+
+
+class GuidanceBanner(QFrame):
+    """Shows a :class:`Guidance` as a titled banner with numbered steps."""
+
+    action_clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        styled(self, "banner", tone=Tone.WARNING.value)
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(theme.SPACE_4, theme.SPACE_3, theme.SPACE_4, theme.SPACE_3)
+        self._layout.setSpacing(theme.SPACE_1 + 2)
+        self.title = label("", "banner-title", wrap=True)
+        self.message = label("", "banner-step", wrap=True)
+        self._steps = QVBoxLayout()
+        self._steps.setSpacing(theme.SPACE_1)
+        self.action = QPushButton()
+        self.action.setVisible(False)
+        self.action.clicked.connect(self.action_clicked)
+        self._layout.addWidget(self.title)
+        self._layout.addWidget(self.message)
+        self._layout.addLayout(self._steps)
+        self._layout.addWidget(self.action, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.setVisible(False)
+
+    def show_guidance(
+        self, guidance: Guidance | None, tone: Tone = Tone.WARNING, action: str | None = None
+    ) -> None:
+        if guidance is None:
+            self.setVisible(False)
+            return
+        self.setProperty("tone", tone.value)
+        repolish(self)
+        self.title.setText(guidance.title)
+        self.message.setText(guidance.message)
+        while self._steps.count():
+            item = self._steps.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for number, step in enumerate(guidance.steps, start=1):
+            self._steps.addWidget(label(f"{number}.  {step}", "banner-step", wrap=True))
+        if guidance.link:
+            link = label(f'<a href="{guidance.link}">{guidance.link}</a>', "banner-step")
+            link.setOpenExternalLinks(True)
+            link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+            self._steps.addWidget(link)
+        self.action.setVisible(action is not None)
+        if action:
+            self.action.setText(action)
+        self.setVisible(True)
+
+
+class DeviceCard(QFrame):
+    """One phone: glyph, role ("Moving from"), name, status pill, details and guidance."""
+
+    action_clicked = Signal()
+
+    def __init__(self, kind: str, role: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        styled(self, "card")
+        self.setMinimumWidth(320)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(theme.SPACE_6, theme.SPACE_6, theme.SPACE_6, theme.SPACE_6)
+        outer.setSpacing(theme.SPACE_4)
+
+        header = QHBoxLayout()
+        header.setSpacing(theme.SPACE_4)
+        self.glyph = PhoneGlyph(kind)
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        titles.addWidget(label(role.upper(), "overline"))
+        self.title = label("Looking for your phone…", "h2", wrap=True)
+        titles.addWidget(self.title)
+        self.pill = StatusPill("Searching", Tone.NEUTRAL)
+        titles.addWidget(self.pill)
+        header.addWidget(self.glyph, alignment=Qt.AlignmentFlag.AlignTop)
+        header.addLayout(titles, 1)
+        outer.addLayout(header)
+
+        outer.addWidget(divider())
+        self._grid = QGridLayout()
+        self._grid.setHorizontalSpacing(theme.SPACE_4)
+        self._grid.setVerticalSpacing(theme.SPACE_2)
+        self._grid.setColumnStretch(1, 1)
+        outer.addLayout(self._grid)
+
+        self.banner = GuidanceBanner()
+        self.banner.action_clicked.connect(self.action_clicked)
+        outer.addWidget(self.banner)
+        outer.addStretch(1)
+
+    def set_state(
+        self,
+        title: str,
+        status: str,
+        tone: Tone,
+        details: list[tuple[str, str]],
+        guidance: Guidance | None = None,
+        guidance_tone: Tone = Tone.WARNING,
+        action: str | None = None,
+    ) -> None:
+        self.title.setText(title)
+        self.pill.set_status(status, tone)
+        self.glyph.set_tone(tone)
+        while self._grid.count():
+            item = self._grid.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for row, (key, value) in enumerate(details):
+            self._grid.addWidget(label(key, "key"), row, 0)
+            self._grid.addWidget(label(value, "value", wrap=True), row, 1)
+        self.banner.show_guidance(guidance, guidance_tone, action)
+        self.setAccessibleDescription(f"{title}. {status}.")
+
+
+class StepSidebar(QFrame):
+    """The left-hand list of wizard steps."""
+
+    def __init__(self, steps: list[str], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("Sidebar")
+        self.setFixedWidth(232)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(theme.SPACE_5, theme.SPACE_6, theme.SPACE_5, theme.SPACE_5)
+        layout.setSpacing(theme.SPACE_1)
+        brand = QLabel("PhoneBridge")
+        brand.setObjectName("Brand")
+        tagline = QLabel("iPhone to Android, safely")
+        tagline.setObjectName("BrandTagline")
+        layout.addWidget(brand)
+        layout.addWidget(tagline)
+        layout.addSpacing(theme.SPACE_6)
+        self._labels: list[QLabel] = []
+        for number, name in enumerate(steps, start=1):
+            step = QLabel(f"{number}   {name}")
+            styled(step, "step", state="todo")
+            layout.addWidget(step)
+            self._labels.append(step)
+        layout.addStretch(1)
+        self.footer = label("Nothing is ever deleted from either phone.", "caption", wrap=True)
+        layout.addWidget(self.footer)
+        self.set_current(0)
+
+    def set_current(self, index: int) -> None:
+        for i, step in enumerate(self._labels):
+            state = "done" if i < index else "active" if i == index else "todo"
+            prefix = "✓" if state == "done" else str(i + 1)
+            step.setText(f"{prefix}   {step.text().split('   ', 1)[1]}")
+            step.setProperty("state", state)
+            repolish(step)
