@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from phonebridge.devices.adb import Adb, RunResult, UnsafeCommandError, exec_out_allowed
-from phonebridge.devices.fastboot import Fastboot, find_fastboot
+from phonebridge.devices.fastboot import Fastboot, fastboot_executable_name, find_fastboot
 from phonebridge.domain.guidance import PhoneBridgeError
 from phonebridge.services.android_advanced import (
     NO_FASTBOOT,
@@ -93,8 +93,8 @@ def test_fastboot_only_lists_and_restarts(tmp_path):
             fastboot._call(args)
     assert len(calls) == 2
     (tmp_path / "adb").write_text("")
-    (tmp_path / "fastboot").write_text("")
-    assert find_fastboot(tmp_path / "adb") == tmp_path / "fastboot"
+    (tmp_path / fastboot_executable_name()).write_text("")
+    assert find_fastboot(tmp_path / "adb") == tmp_path / fastboot_executable_name()
 
 
 def test_fastboot_restart_service():
