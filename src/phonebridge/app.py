@@ -104,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         restore_backend = demo.iphone
         info_backend = demo.iphone
         files_backend = demo.iphone_files
+        apps_backend = demo.iphone
         work_dir = demo.work_dir
         adb_provider = lambda: demo.adb  # noqa: E731
     else:
@@ -119,6 +120,9 @@ def main(argv: list[str] | None = None) -> int:
         from phonebridge.devices.iphone_files import PyMobileDeviceFilesBackend
 
         files_backend = PyMobileDeviceFilesBackend()
+        from phonebridge.devices.app_list import PyMobileDeviceAppsBackend
+
+        apps_backend = PyMobileDeviceAppsBackend()
         work_dir = default_work_dir()
 
     window = MainWindow(log_path=str(log_path))
@@ -304,12 +308,39 @@ def main(argv: list[str] | None = None) -> int:
         choose_folder=choose_folder)
     toolkit.phone_changed.connect(files_flow.show_phone)
     toolkit.refresh_clicked.connect(files_flow.refresh)
+
+    from phonebridge.services.android_files_service import AndroidFilesService
+    from phonebridge.services.app_list_service import AppListService
+    from phonebridge.ui.toolkit.android_files import AndroidFilesFlow, AndroidFilesPanel
+    from phonebridge.ui.toolkit.apps import AppsFlow, AppsPanel
+
+    android_files_panel = AndroidFilesPanel()
+    toolkit.add_tool(android_files_panel, "Files on Android", kinds=("android",))
+    android_files_flow = AndroidFilesFlow(
+        android_files_panel, AndroidFilesService(adb_provider, work_dir),
+        choose_files=lambda: [Path(p) for p in QFileDialog.getOpenFileNames(
+            window, "Choose files to add to the phone")[0]],
+        choose_folder=choose_folder)
+    apps_panel = AppsPanel()
+    toolkit.add_tool(apps_panel, "Apps")
+
+    def choose_save_path(title: str) -> Path | None:
+        chosen, _filter = QFileDialog.getSaveFileName(window, title, "apps.csv",
+                                                      "CSV files (*.csv)")
+        return Path(chosen) if chosen else None
+
+    apps_flow = AppsFlow(apps_panel, AppListService(apps_backend, adb_provider),
+                         choose_save_path)
+    tools = (info_flow, files_flow, android_files_flow, apps_flow)
+    for tool in tools[2:]:
+        toolkit.phone_changed.connect(tool.show_phone)
+        toolkit.refresh_clicked.connect(tool.refresh)
     if toolkit.phone is not None:
-        info_flow.show_phone(toolkit.phone)
-        files_flow.show_phone(toolkit.phone)
+        for tool in tools:
+            tool.show_phone(toolkit.phone)
 
     def can_close() -> bool:
-        if files_flow.busy and not confirm(
+        if (files_flow.busy or android_files_flow.busy) and not confirm(
                 "Stop copying files and quit?",
                 "Files already copied are safe. An unfinished file carries on next time."):
             return False
@@ -328,8 +359,8 @@ def main(argv: list[str] | None = None) -> int:
         poller.shutdown()
         transfer_flow.close()
         move_flow.close()
-        info_flow.wait()
-        files_flow.wait()
+        for tool in tools:
+            tool.wait()
         backup_flow.close()
         if demo is not None:
             demo.cleanup()

@@ -1069,6 +1069,56 @@ def scenario_iphone_files(root: Path) -> ScenarioResult:
     return r
 
 
+def scenario_android_files_and_apps(root: Path) -> ScenarioResult:
+    from phonebridge.services.android_files_service import AndroidFilesService
+    from phonebridge.services.app_list_service import AppListService
+    from phonebridge.services.device_info_service import PhoneRef
+
+    r = ScenarioResult("Toolkit: Android files and apps", "Browse the phone, add a folder of "
+                       "music from the PC (one name taken, cable pulled once), copy a file "
+                       "back, and list the installed apps.")
+    sim = Sim(root, android_faults=AndroidFaults(disconnect_after_pushes=2))
+    music = sim.android.root / "Music"
+    music.mkdir(parents=True)
+    (music / "Song 1.mp3").write_bytes(b"the phone's own song")
+    pc = root / "pc"
+    pc.mkdir()
+    files = []
+    for n in range(1, 5):
+        (pc / f"Song {n}.mp3").write_bytes(f"pc song {n}".encode() * 1000)
+        files.append(pc / f"Song {n}.mp3")
+    service = AndroidFilesService(lambda: sim.adb, root / "work")
+    top = [e.name for e in service.list(sim.android.serial, "/sdcard")]
+    r.check("Browsing shows the phone's folders", "Music" in top)
+    pulls = 0
+    report = None
+    for _attempt in range(3):
+        try:
+            report = service.add(sim.android.serial, "/sdcard/Music", files, lambda _p: None)
+            break
+        except TransferInterrupted:
+            pulls += 1
+            sim.android.reconnect()
+    r.check("Cable pull reported, then finished after plugging back in",
+            pulls == 1 and report is not None)
+    on_phone = sim.phone_files("/sdcard/Music")
+    r.check("The phone's own song is untouched",
+            on_phone["/sdcard/Music/Song 1.mp3"] == b"the phone's own song")
+    r.check("Every PC song arrived once, the clashing one under a new name",
+            sorted(p.rsplit("/", 1)[-1] for p in on_phone) ==
+            ["Song 1 (2).mp3", "Song 1.mp3", "Song 2.mp3", "Song 3.mp3", "Song 4.mp3"])
+    entry = next(e for e in service.list(sim.android.serial, "/sdcard/Music")
+                 if e.name == "Song 1.mp3")
+    back = root / "back"
+    service.copy_to_pc(sim.android.serial, [entry], back, lambda _p: None)
+    r.check("Copying to the PC works", (back / "Song 1.mp3").read_bytes() == b"the phone's own song")
+    apps = AppListService(None, lambda: sim.adb).list(PhoneRef("android", sim.android.serial, ""))
+    r.check("Installed apps listed (read-only)", [a.id for a in apps] ==
+            ["com.spotify.music", "com.whatsapp", "org.videolan.vlc"])
+    _no_destructive_commands(sim, r)
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -1094,6 +1144,7 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_iphone_restore_cable_pull,
     scenario_device_info,
     scenario_iphone_files,
+    scenario_android_files_and_apps,
 ]
 
 

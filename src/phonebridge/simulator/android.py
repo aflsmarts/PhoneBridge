@@ -48,6 +48,10 @@ class SimulatedAndroid:
     media_scans: int = 0
     pulls: int = 0
     contacts: list[dict[str, str]] = field(default_factory=list)  # contacts provider rows
+    packages: list[tuple[str, int, bool]] = field(default_factory=lambda: [
+        ("com.whatsapp", 241012, False), ("org.videolan.vlc", 3050400, False),
+        ("com.spotify.music", 9010, False), ("com.google.android.youtube", 1543, True),
+        ("com.android.chrome", 6100, True), ("com.android.settings", 34, True)])
     battery_level: int = 76
     battery_charging: bool = True
     battery_cycles: int | None = 412  # None: the phone doesn't report it.
@@ -153,15 +157,20 @@ class SimulatedAndroid:
             return RunResult(1, "", f"find: {words[1]}: No such file or directory")
         fmt = words[words.index("-c") + 1] if "-c" in words else "%n"
         shallow = "-maxdepth" in words
+        kind = words[words.index("-type") + 1] if "-type" in words else None
         found = folder.iterdir() if shallow else folder.rglob("*")
         lines = []
         for p in sorted(found):
-            if not p.is_file():
+            if (kind == "f" and not p.is_file()) or (kind == "d" and not p.is_dir()):
+                continue
+            if kind is None and not shallow and not p.is_file():
                 continue
             remote = f"{words[1].rstrip('/')}/{p.relative_to(folder).as_posix()}"
             st = p.stat()
-            lines.append(fmt.replace("%s", str(st.st_size)).replace("%Y", str(int(st.st_mtime)))
-                         .replace("%n", remote))
+            mode = "41f9" if p.is_dir() else "81b0"
+            size = 4096 if p.is_dir() else st.st_size
+            lines.append(fmt.replace("%s", str(size)).replace("%Y", str(int(st.st_mtime)))
+                         .replace("%f", mode).replace("%n", remote))
         return RunResult(0, "\n".join(lines) + ("\n" if lines else ""), "")
 
     def _content_query(self, words: list[str]) -> RunResult:
@@ -208,6 +217,19 @@ class SimulatedAndroid:
             if name in values:
                 return RunResult(0, values[name] + "\n", "")
             return RunResult(1, "", f"cat: {words[-1]}: Permission denied")
+        if program == "pm" and words[1:3] == ["list", "packages"]:
+            system = "-s" in words
+            show = "--show-versioncode" in words and self.sdk >= 28
+            if "--show-versioncode" in words and not show:
+                return RunResult(0, "Unknown option: --show-versioncode\n", "")
+            lines = []
+            for package, version, is_system in self.packages:
+                if is_system != system:
+                    continue
+                folder = "/system/app" if is_system else "/data/app"
+                line = f"package:{folder}/{package}-1/base.apk={package}"
+                lines.append(line + (f" versionCode:{version}" if show else ""))
+            return RunResult(0, "\n".join(lines) + "\n", "")
         if program == "mkdir":
             self.local(words[-1]).mkdir(parents=True, exist_ok=True)
             return RunResult(0, "", "")
