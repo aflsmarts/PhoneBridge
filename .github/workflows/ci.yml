@@ -91,9 +91,11 @@ jobs:
       - name: Build the installer
         shell: bash
         run: |
-          choco install innosetup --no-progress -y
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -x "$iscc" ] || choco install innosetup --no-progress -y
           version=$(python -c "import phonebridge; print(phonebridge.__version__)")
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DAppVersion=$version" packaging/installer.iss
+          # Stop Git Bash turning "/DAppVersion=…" into a Windows path.
+          MSYS_NO_PATHCONV=1 "$iscc" "/DAppVersion=$version" packaging/installer.iss
       - uses: actions/upload-artifact@v4
         with:
           name: PhoneBridge-installer
