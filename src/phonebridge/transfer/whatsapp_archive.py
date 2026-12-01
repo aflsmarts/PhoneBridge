@@ -39,6 +39,35 @@ from phonebridge.transfer.whatsapp import Chat, Kind, Media, Message
 log = logging.getLogger(__name__)
 
 ARCHIVE_ROOT = "/sdcard/WhatsApp-Archive"
+
+
+@dataclass(frozen=True)
+class ArchiveStyle:
+    """What differs between the WhatsApp and the Messages archives."""
+
+    app: str  # "WhatsApp", "Messages"
+    root: str  # Top folder on the phone
+    prefix: str  # Item-id and staging-file prefix
+    category: Category
+    index_title: str
+    index_footer: str
+    page_footer: str  # "{source}" is replaced with the iPhone's name
+
+
+WHATSAPP_STYLE = ArchiveStyle(
+    "WhatsApp", ARCHIVE_ROOT, "wa", Category.WHATSAPP, "WhatsApp chats",
+    "A read-only copy made by PhoneBridge. To keep using your chats in WhatsApp, use "
+    "WhatsApp's own \"Move chats to Android\".",
+    "Archived from {source} by PhoneBridge. This is a read-only copy; it isn't connected to "
+    "WhatsApp.",
+)
+
+MESSAGES_STYLE = ArchiveStyle(
+    "Messages", "/sdcard/Messages-Archive", "sms", Category.MESSAGES, "Messages",
+    "A read-only copy of your iPhone's texts and iMessages, made by PhoneBridge. Android "
+    "can't import iMessages into its Messages app, so they're kept here to read.",
+    "Archived from {source} by PhoneBridge. This is a read-only copy.",
+)
 PAGE_SIZE = 1500  # Messages per HTML page; keeps very long chats quick to open on a phone.
 THUMB_EDGE = 320
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif"}
@@ -52,11 +81,12 @@ def safe_name(text: str, limit: int = 48) -> str:
     return cleaned[:limit].rstrip(" .") or "chat"
 
 
-def archive_dir(device_name: str | None, backup_date: datetime | None) -> str:
+def archive_dir(device_name: str | None, backup_date: datetime | None,
+                root: str = ARCHIVE_ROOT) -> str:
     label = safe_name(device_name or "iPhone", 40)
     if backup_date is not None:
         label += f" {backup_date:%Y-%m-%d}"
-    return f"{ARCHIVE_ROOT}/{label}"
+    return f"{root}/{label}"
 
 
 # --- Layout -----------------------------------------------------------------------------
@@ -259,7 +289,8 @@ def _message_html(message: Message, layout: ChatLayout, thumb) -> str:
     return f'<div class="{side}"><div class="bubble">{"".join(parts)}</div></div>'
 
 
-def render_chat_page(layout: ChatLayout, page: int, thumb, source: str) -> str:
+def render_chat_page(layout: ChatLayout, page: int, thumb, source: str,
+                     style: ArchiveStyle = WHATSAPP_STYLE) -> str:
     chat = layout.chat
     messages = chat.messages[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
     out = []
@@ -280,15 +311,15 @@ def render_chat_page(layout: ChatLayout, page: int, thumb, source: str) -> str:
             current_day = day
         out.append(_message_html(message, layout, thumb))
     out.append(nav_html)
-    out.append(f"<footer>Archived from {_e(source)} by PhoneBridge. "
-               "This is a read-only copy; it isn't connected to WhatsApp.</footer>")
+    out.append(f"<footer>{_e(style.page_footer.format(source=source))}</footer>")
     subtitle = _range(chat)
     if layout.pages > 1:
         subtitle += f" · page {page} of {layout.pages}"
     return _page(chat.name, subtitle, "".join(out))
 
 
-def render_index(layouts: list[ChatLayout], source: str) -> str:
+def render_index(layouts: list[ChatLayout], source: str,
+                 style: ArchiveStyle = WHATSAPP_STYLE) -> str:
     items = []
     for layout in layouts:
         chat = layout.chat
@@ -298,15 +329,13 @@ def render_index(layouts: list[ChatLayout], source: str) -> str:
             f"<small>{kind}{_e(_range(chat))}</small></a></li>"
         )
     total = sum(len(lay.chat.messages) for lay in layouts)
-    body = (f'<ul class="chats">{"".join(items)}</ul>'
-            "<footer>A read-only copy made by PhoneBridge. To keep using your chats in "
-            "WhatsApp, use WhatsApp's own \"Move chats to Android\".</footer>")
-    return _page("WhatsApp chats", f"From {source} · {len(layouts):,} chats · {total:,} messages",
+    body = f'<ul class="chats">{"".join(items)}</ul><footer>{_e(style.index_footer)}</footer>'
+    return _page(style.index_title, f"From {source} · {len(layouts):,} chats · {total:,} messages",
                  body)
 
 
 def render_text(layout: ChatLayout) -> str:
-    """WhatsApp-style plain text, for any viewer and for searching."""
+    """Chat-export-style plain text, for any viewer and for searching."""
     lines = []
     for message in layout.chat.messages:
         local = _local(message.when)
@@ -348,10 +377,16 @@ class ArchiveSummary:
 
 def build_whatsapp_items(backup, chats: list[Chat], work_dir: Path, source: str,
                          dest_root: str) -> tuple[list[TransferItem], ArchiveSummary]:
+    return build_archive_items(backup, chats, work_dir, source, dest_root, WHATSAPP_STYLE)
+
+
+def build_archive_items(backup, chats: list[Chat], work_dir: Path, source: str,
+                        dest_root: str, style: ArchiveStyle
+                        ) -> tuple[list[TransferItem], ArchiveSummary]:
     """Every file of the archive as a transfer item: media first (so page thumbnails can
     reuse them), then the chat pages, and the index last."""
     layouts = plan_layout(chats)
-    thumbs_dir = work_dir / "whatsapp-thumbs"
+    thumbs_dir = work_dir / f"{style.prefix}-thumbs"
     items: list[TransferItem] = []
 
     def thumb_path(media: Media) -> Path:
@@ -382,14 +417,14 @@ def build_whatsapp_items(backup, chats: list[Chat], work_dir: Path, source: str,
             if name is None:
                 missing += 1
                 continue
-            items.append(_media_item(backup, media, name, layout, dest_root, thumb_path))
+            items.append(_media_item(backup, media, name, layout, dest_root, thumb_path, style))
 
     for layout in layouts:
         chat = layout.chat
         for page in range(1, layout.pages + 1):
             def prepare(staging: Path, layout=layout, page=page) -> Path:
-                out = staging / f"wa-page-{layout.chat.chat_id}-{page}.html"
-                out.write_bytes(render_chat_page(layout, page, thumb_for(staging), source)
+                out = staging / f"{style.prefix}-page-{layout.chat.chat_id}-{page}.html"
+                out.write_bytes(render_chat_page(layout, page, thumb_for(staging), source, style)
                                 .encode("utf-8"))
                 return out
 
@@ -397,32 +432,33 @@ def build_whatsapp_items(backup, chats: list[Chat], work_dir: Path, source: str,
             images = sum(1 for m in chat.messages[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
                          if m.media is not None and _is_image(m.media))
             items.append(TransferItem(
-                item_id=f"wa:page:{chat.chat_id}:{page}", category=Category.WHATSAPP,
-                label=f"WhatsApp chat: {chat.name}" + (f" (page {page})" if page > 1 else ""),
+                item_id=f"{style.prefix}:page:{chat.chat_id}:{page}", category=style.category,
+                label=f"{style.app} chat: {chat.name}" + (f" (page {page})" if page > 1 else ""),
                 dest_dir=f"{dest_root}/chats", dest_name=layout.page_name(page),
                 estimated_bytes=count * 400 + images * 20_000 + 4000, prepare=prepare,
             ))
 
         def prepare_text(staging: Path, layout=layout) -> Path:
-            out = staging / f"wa-text-{layout.chat.chat_id}.txt"
+            out = staging / f"{style.prefix}-text-{layout.chat.chat_id}.txt"
             out.write_bytes(render_text(layout).encode("utf-8"))
             return out
 
         items.append(TransferItem(
-            item_id=f"wa:text:{chat.chat_id}", category=Category.WHATSAPP,
-            label=f"WhatsApp chat as text: {chat.name}", dest_dir=f"{dest_root}/chats",
+            item_id=f"{style.prefix}:text:{chat.chat_id}", category=style.category,
+            label=f"{style.app} chat as text: {chat.name}", dest_dir=f"{dest_root}/chats",
             dest_name=f"{layout.slug}.txt", estimated_bytes=len(chat.messages) * 120,
             prepare=prepare_text,
         ))
 
     def prepare_index(staging: Path) -> Path:
-        out = staging / "wa-index.html"
-        out.write_bytes(render_index(layouts, source).encode("utf-8"))
+        out = staging / f"{style.prefix}-index.html"
+        out.write_bytes(render_index(layouts, source, style).encode("utf-8"))
         return out
 
     if layouts:
         items.append(TransferItem(
-            item_id="wa:index", category=Category.WHATSAPP, label="WhatsApp archive index",
+            item_id=f"{style.prefix}:index", category=style.category,
+            label=f"{style.app} archive index",
             dest_dir=dest_root, dest_name="index.html", estimated_bytes=2000 + 200 * len(layouts),
             prepare=prepare_index, note="Open index.html to read your chats",
         ))
@@ -432,18 +468,18 @@ def build_whatsapp_items(backup, chats: list[Chat], work_dir: Path, source: str,
         media_files=sum(len(lay.media_names) for lay in layouts), media_missing=missing,
         folder=dest_root,
     )
-    log.info("WhatsApp archive planned: %d chats, %d media files (%d not in the backup)",
+    log.info(style.app + " archive planned: %d chats, %d media files (%d not in the backup)",
              summary.chats, summary.media_files, summary.media_missing)
     return items, summary
 
 
 def _media_item(backup, media: Media, name: str, layout: ChatLayout, dest_root: str,
-                thumb_path: Callable[[Media], Path]) -> TransferItem:
+                thumb_path: Callable[[Media], Path], style: ArchiveStyle) -> TransferItem:
     entry = media.entry
     assert entry is not None
 
     def prepare(staging: Path) -> Path:
-        out = staging / f"wa-media-{entry.file_id}{PurePosixPath(name).suffix}"
+        out = staging / f"{style.prefix}-media-{entry.file_id}{PurePosixPath(name).suffix}"
         out.unlink(missing_ok=True)
         backup.extract(entry, out)
         if _is_image(media) and not thumb_path(media).exists():
@@ -451,8 +487,8 @@ def _media_item(backup, media: Media, name: str, layout: ChatLayout, dest_root: 
         return out
 
     return TransferItem(
-        item_id=f"wa:media:{entry.file_id}", category=Category.WHATSAPP,
-        label=f"WhatsApp {_LABELS.get(_kind_for(media), 'attachment').lower()}: {layout.chat.name}",
+        item_id=f"{style.prefix}:media:{entry.file_id}", category=style.category,
+        label=f"{style.app} {_LABELS.get(_kind_for(media), 'attachment').lower()}: {layout.chat.name}",
         dest_dir=f"{dest_root}/media/{layout.slug}", dest_name=name,
         estimated_bytes=entry.size, prepare=prepare,
     )

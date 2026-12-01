@@ -86,10 +86,18 @@ testing in the PR.
      - backups and restore-free browsing of backups (iPhone backups exist; add Android
        app-data-free backups of media and files)
      - lists of installed apps, read-only
+  4. **The same toolkit for Android** (owner asked, 2026-12-01). It works over ADB:
+     - device info and battery (`dumpsys battery`, getprop, storage)
+     - two-way file management (pull, and add-only push)
+     - the app list, plus backing up APKs to the PC
+     - installing an APK the user picks, as a confirmed action (`adb install` without
+       `-r`, so nothing is replaced)
+     - screenshots (`screencap` piped straight to the PC, so nothing is left on the phone)
+     The ADB safety guard stays: no rm, mv, uninstall or clear.
   - **Out of scope:**
     - Genuine-parts verification: there are no factory records to check against. Only
       what the phone itself reports is shown.
-    - Firmware flashing and jailbreaking.
+    - Firmware flashing, jailbreaking and rooting.
     - Anything that deletes or changes data without an explicit, confirmed user action
       and its own review.
 
