@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+*.spec.bak
+# Never commit phone data, backups or logs
+work/
+backups/
+*.log
