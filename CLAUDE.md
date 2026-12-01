@@ -73,6 +73,9 @@ testing in the PR.
 
 ## Later plan (not started)
 - Phases 6 and 7 (Android to Android, iPhone to iPhone) are built; see the README.
+- Version 2 items 1 to 5 are built (toolkit tabs in `ui/toolkit/`). The bloatware remover's
+  guard exception is `PACKAGE_CHANGES` in `devices/adb.py`; only
+  `services/bloatware_service.py` may call `Adb.change_package_for_user` (a test checks).
 - **Version 2**, after that (owner's request, 2026-12-01):
   1. **Device info tab** for both phones, read-only. It shows model, OS, storage and battery
      level and charging state.

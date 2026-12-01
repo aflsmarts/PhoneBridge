@@ -357,7 +357,20 @@ def main(argv: list[str] | None = None) -> int:
         open_backup=demo.open_backup if demo else open_and_inventory,
         ask_password=lambda error: ask_password(window, error),
         choose_folder=choose_folder)
-    tools = (info_flow, files_flow, android_files_flow, apps_flow, backups_flow)
+    from phonebridge.paths import app_data_dir
+    from phonebridge.services.bloatware_service import (
+        RESTORE_FILE,
+        BloatwareService,
+        RestoreList,
+    )
+    from phonebridge.ui.toolkit.bloatware import BloatwareFlow, BloatwarePanel
+
+    bloat_panel = BloatwarePanel()
+    toolkit.add_tool(bloat_panel, "Preinstalled apps", kinds=("android",))
+    restore_list = RestoreList.load((demo.root if demo else app_data_dir()) / RESTORE_FILE)
+    bloat_flow = BloatwareFlow(bloat_panel, BloatwareService(adb_provider, restore_list),
+                               confirm)
+    tools = (info_flow, files_flow, android_files_flow, apps_flow, backups_flow, bloat_flow)
     for tool in tools[2:]:
         toolkit.phone_changed.connect(tool.show_phone)
         toolkit.refresh_clicked.connect(tool.refresh)
@@ -366,7 +379,8 @@ def main(argv: list[str] | None = None) -> int:
             tool.show_phone(toolkit.phone)
 
     def can_close() -> bool:
-        if (files_flow.busy or android_files_flow.busy or backups_flow.busy) and not confirm(
+        if (files_flow.busy or android_files_flow.busy or backups_flow.busy
+                or bloat_flow.busy) and not confirm(
                 "Stop copying files and quit?",
                 "Files already copied are safe. An unfinished file carries on next time."):
             return False

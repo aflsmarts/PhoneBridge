@@ -1188,6 +1188,59 @@ def scenario_backups_apks_screenshots(root: Path) -> ScenarioResult:
     return r
 
 
+def scenario_bloatware(root: Path) -> ScenarioResult:
+    from phonebridge.devices.adb import is_allowed_package_change
+    from phonebridge.domain.bloatware import is_core
+    from phonebridge.services.bloatware_service import BloatwareService, RestoreList
+    from phonebridge.transfer.target import DeviceDisconnected
+
+    r = ScenarioResult("Toolkit: preinstalled apps (opt-in)", "Offer only non-core "
+                       "preinstalled apps; turn off and remove apps one at a time; a protected "
+                       "app is refused; a cable pull mid-way; restore everything from the list.")
+    phone = SimulatedAndroid(root / "phone", serial="BLOAT1")
+    list_path = root / "pc" / "restore.json"
+    service = BloatwareService(lambda: Adb("adb", runner=phone), RestoreList.load(list_path))
+    offered = [c.package for c in service.candidates(phone.serial)]
+    r.check("Only preinstalled, non-core apps are offered",
+            offered and not any(is_core(p) for p in offered)
+            and "com.whatsapp" not in offered and "com.android.systemui" not in offered)
+    choices = [("com.facebook.appmanager", "disable"), ("com.facebook.services", "disable"),
+               ("com.netflix.partner.activation", "uninstall"), ("com.android.chrome", "disable")]
+
+    def unplug(index: int, _total: int, _package: str) -> None:
+        if index == 3:
+            phone.connected = False
+
+    try:
+        service.change(phone.serial, "Pixel 6a", 34, choices, user_confirmed=True,
+                       progress=unplug)
+        r.check("Cable pull reported", False)
+    except DeviceDisconnected:
+        r.check("Cable pull reported", True)
+    saved = RestoreList.load(list_path)
+    r.check("Restore list on the PC has every change made before the pull",
+            [(e.package, e.action) for e in saved.entries] ==
+            [("com.facebook.appmanager", "disable"),
+             ("com.netflix.partner.activation", "uninstall")])
+    r.check("The protected app was left alone",
+            "com.facebook.services" not in phone.package_states)
+    phone.connected = True
+    results = service.change(phone.serial, "Pixel 6a", 34, [("com.android.chrome", "disable")],
+                             user_confirmed=True)
+    r.check("Carrying on after plugging back in works", results[0].ok)
+    restored = service.restore(phone.serial,
+                               list(reversed(service.restore_list.pending(phone.serial))),
+                               user_confirmed=True)
+    r.check("Every app comes back from the restore list",
+            all(x.ok for x in restored) and set(phone.package_states.values()) == {"enabled"}
+            and not RestoreList.load(list_path).pending())
+    other = [c for c in phone.shell_log if ("uninstall" in c or "disable" in c or "enable" in c)
+             and not is_allowed_package_change(c)]
+    r.check("Only the allowed per-app package commands were sent", not other, "; ".join(other))
+    r.check("No files on the phone were touched", phone.pushes == 0 and not phone.files())
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -1215,6 +1268,7 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_iphone_files,
     scenario_android_files_and_apps,
     scenario_backups_apks_screenshots,
+    scenario_bloatware,
 ]
 
 

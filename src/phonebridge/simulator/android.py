@@ -15,7 +15,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from phonebridge.devices.adb import RunResult, check_shell_command_is_safe
+from phonebridge.devices.adb import (
+    RunResult,
+    check_shell_command_is_safe,
+    is_allowed_package_change,
+)
 
 SDCARD = "/sdcard"
 
@@ -51,7 +55,15 @@ class SimulatedAndroid:
     packages: list[tuple[str, int, bool]] = field(default_factory=lambda: [
         ("com.whatsapp", 241012, False), ("org.videolan.vlc", 3050400, False),
         ("com.spotify.music", 9010, False), ("com.google.android.youtube", 1543, True),
-        ("com.android.chrome", 6100, True), ("com.android.settings", 34, True)])
+        ("com.android.chrome", 6100, True), ("com.android.settings", 34, True),
+        ("com.facebook.appmanager", 120, True), ("com.facebook.services", 120, True),
+        ("com.netflix.partner.activation", 5, True), ("com.android.systemui", 34, True),
+        ("com.google.android.inputmethod.latin", 1400, True)])
+    # Per-package state for user 0: "enabled" (default), "disabled-user" or "uninstalled".
+    package_states: dict[str, str] = field(default_factory=dict)
+    # Packages this phone protects, so pm refuses to change them (as real phones do).
+    protected_packages: set[str] = field(default_factory=lambda: {"com.facebook.services"})
+    package_changes: list[str] = field(default_factory=list)
     installs: list[list[str]] = field(default_factory=list)
     screenshots: int = 0
     battery_level: int = 76
@@ -112,10 +124,41 @@ class SimulatedAndroid:
             return self._install([Path(a) for a in args[1:]])
         if args[:1] == ["shell"]:
             command = args[1]
+            if is_allowed_package_change(command):  # The bloatware remover's exception.
+                self.shell_log.append(command)
+                return self._package_change(command.split(" "))
             check_shell_command_is_safe(command)  # The simulator enforces the same rule.
             self.shell_log.append(command)
             return self._shell(shlex.split(command))
         return RunResult(1, "", f"unsupported: {args}")
+
+    def _package_change(self, words: list[str]) -> RunResult:
+        package = words[-1]
+        self.package_changes.append(" ".join(words))
+        known = any(p == package for p, _v, _s in self.packages)
+        verb = words[1]
+        if not known:
+            return RunResult(1, "", f"Unknown package: {package}")
+        if package in self.protected_packages and verb in {"disable-user", "uninstall"}:
+            return RunResult(255, "", f"Exception occurred while executing '{verb}':\n"
+                             "java.lang.IllegalArgumentException: Cannot disable a protected "
+                             "package: " + package)
+        state = self.package_states.get(package, "enabled")
+        if verb == "disable-user":
+            self.package_states[package] = "disabled-user"
+            return RunResult(0, f"Package {package} new state: disabled-user\n", "")
+        if verb == "enable":
+            if state == "uninstalled":
+                return RunResult(255, "", f"Unknown package: {package}")
+            self.package_states[package] = "enabled"
+            return RunResult(0, f"Package {package} new state: enabled\n", "")
+        if verb == "uninstall":
+            self.package_states[package] = "uninstalled"
+            return RunResult(0, "Success\n", "")
+        if verb == "install-existing":
+            self.package_states[package] = "enabled"
+            return RunResult(0, f"Package {package} installed for user: 0\n", "")
+        return RunResult(1, "", "unsupported")
 
     def _install(self, apks: list[Path]) -> RunResult:
         assert not any(str(a).startswith("-") for a in apks), "install options aren't allowed"
@@ -277,6 +320,13 @@ class SimulatedAndroid:
             lines = []
             for package, version, is_system in self.packages:
                 if is_system != system:
+                    continue
+                state = self.package_states.get(package, "enabled")
+                if state == "uninstalled" and "-u" not in words:
+                    continue
+                if "-d" in words and state != "disabled-user":
+                    continue
+                if "-e" in words and state == "disabled-user":
                     continue
                 folder = "/system/app" if is_system else "/data/app"
                 line = f"package:{folder}/{package}-1/base.apk={package}"

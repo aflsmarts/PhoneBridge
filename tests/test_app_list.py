@@ -34,7 +34,7 @@ def test_lists_from_simulated_phones(tmp_path):
     assert [a.id for a in user] == ["com.spotify.music", "com.whatsapp", "org.videolan.vlc"]
     assert user[1].version == "241012"
     everything = service.list(PhoneRef("android", "A1", "Pixel"), include_system=True)
-    assert len(everything) == 6 and everything[-1].system
+    assert len(everything) == 11 and everything[-1].system
     assert [a.name for a in service.list(PhoneRef("iphone", "U", "iPhone"))] == [
         "Instagram", "VLC", "WhatsApp"]
     assert all(c.startswith("pm list packages") for c in android.shell_log)
@@ -68,7 +68,7 @@ def test_apps_tab(qtbot, tmp_path):
     flow.show_phone(PhoneRef("android", "A1", "Pixel"))
     qtbot.waitUntil(lambda: panel.table.topLevelItemCount() == 3, timeout=10_000)
     panel.system.setChecked(True)
-    qtbot.waitUntil(lambda: panel.table.topLevelItemCount() == 6, timeout=10_000)
+    qtbot.waitUntil(lambda: panel.table.topLevelItemCount() == 11, timeout=10_000)
     panel.search.setText("chrome")
     assert panel.table.topLevelItemCount() == 1
     panel.export_button.click()
