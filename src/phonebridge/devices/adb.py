@@ -1,0 +1,201 @@
+"""A small, safe wrapper around the ``adb`` command-line tool.
+
+All ADB calls go through :class:`Adb` so that:
+
+* the process runner can be swapped for a fake in tests, and
+* destructive shell commands are refused outright (PhoneBridge must never delete
+  anything on the phone).
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import shlex
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RunResult:
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+Runner = Callable[[Sequence[str], float], RunResult]
+
+
+def subprocess_runner(args: Sequence[str], timeout: float) -> RunResult:
+    """Run a command without flashing a console window on Windows."""
+    kwargs = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
+    proc = subprocess.run(
+        list(args),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        **kwargs,
+    )
+    return RunResult(proc.returncode, proc.stdout, proc.stderr)
+
+
+class AdbError(Exception):
+    pass
+
+
+class UnsafeCommandError(AdbError):
+    """Raised when code tries to run a shell command that could delete or change data."""
+
+
+# Shell commands that can remove or alter data on the phone. PhoneBridge only ever reads,
+# creates folders, and adds new files.
+_FORBIDDEN_COMMANDS = {
+    "rm", "rmdir", "mv", "dd", "mkfs", "format", "wipe", "truncate", "shred", "reboot",
+    "chmod", "chown", "setprop", "su",
+}
+_FORBIDDEN_PM = {"uninstall", "clear", "disable", "disable-user", "hide", "reset-permissions"}
+_SHELL_SEPARATORS = re.compile(r"(?:&&|\|\||;|\||`|\$\()")
+
+
+def check_shell_command_is_safe(command: str) -> None:
+    """Raise :class:`UnsafeCommandError` if ``command`` could delete or modify phone data.
+
+    This is a safety net against programming mistakes, not a sandbox. It looks at every
+    command in a chained or piped shell line, and also rejects output redirection, which
+    could overwrite a file.
+    """
+    if ">" in command:
+        raise UnsafeCommandError(f"Output redirection is not allowed: {command!r}")
+    for segment in _SHELL_SEPARATORS.split(command):
+        try:
+            words = shlex.split(segment)
+        except ValueError as exc:
+            raise UnsafeCommandError(f"Could not parse shell command {command!r}") from exc
+        if not words:
+            continue
+        program = words[0].rsplit("/", 1)[-1]
+        if program in _FORBIDDEN_COMMANDS:
+            raise UnsafeCommandError(f"Refusing to run {program!r} on the phone")
+        if program in {"pm", "cmd"} and any(w in _FORBIDDEN_PM for w in words[1:3]):
+            raise UnsafeCommandError(f"Refusing to run package command: {command!r}")
+        if program == "content" and len(words) > 1 and words[1] in {"delete", "update"}:
+            raise UnsafeCommandError(f"Refusing to change content providers: {command!r}")
+
+
+@dataclass(frozen=True)
+class AdbDeviceEntry:
+    serial: str
+    state: str  # "device", "unauthorized", "offline", "no permissions", ...
+    attributes: dict[str, str]
+
+
+def parse_devices_output(output: str) -> list[AdbDeviceEntry]:
+    """Parse the output of ``adb devices -l``."""
+    entries: list[AdbDeviceEntry] = []
+    for raw in output.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("List of devices") or line.startswith("*"):
+            continue
+        # "no permissions" contains a space and is followed by a hint in parentheses.
+        match = re.match(r"^(\S+)\s+(no permissions(?: \([^)]*\))?|\S+)(.*)$", line)
+        if not match:
+            continue
+        serial, state, rest = match.groups()
+        attributes = {}
+        for token in rest.split():
+            key, sep, value = token.partition(":")
+            if sep:
+                attributes[key] = value
+        entries.append(AdbDeviceEntry(serial, state.split(" (")[0], attributes))
+    return entries
+
+
+_PROP_LINE = re.compile(r"^\[(?P<key>[^\]]+)\]:\s*\[(?P<value>.*)\]$")
+
+
+def parse_getprop_output(output: str) -> dict[str, str]:
+    """Parse ``adb shell getprop`` output into a dict."""
+    props: dict[str, str] = {}
+    for line in output.splitlines():
+        match = _PROP_LINE.match(line.strip())
+        if match:
+            props[match["key"]] = match["value"]
+    return props
+
+
+def parse_df_free_bytes(output: str) -> int | None:
+    """Return free bytes from ``df -k <path>`` output (last data line), or ``None``."""
+    lines = [line for line in output.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return None
+    header = lines[0].replace("Mounted on", "Mounted").split()
+    data = lines[-1].split()
+    try:
+        col = next(i for i, h in enumerate(header) if h.lower() in {"available", "avail", "free"})
+    except StopIteration:
+        col = 3
+    # Long filesystem names make df wrap, leaving the data line without its first column.
+    if len(data) == len(header) - 1:
+        col -= 1
+    try:
+        return int(data[col]) * 1024
+    except (IndexError, ValueError):
+        return None
+
+
+class Adb:
+    """Runs ``adb`` commands. Every call is logged; nothing destructive is allowed."""
+
+    def __init__(self, adb_path: Path | str, runner: Runner = subprocess_runner):
+        self.adb_path = str(adb_path)
+        self._run = runner
+
+    def run(self, *args: str, serial: str | None = None, timeout: float = 30) -> RunResult:
+        cmd = [self.adb_path]
+        if serial:
+            cmd += ["-s", serial]
+        cmd += list(args)
+        log.debug("adb %s", " ".join(args))
+        try:
+            result = self._run(cmd, timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise AdbError(f"adb {' '.join(args)} timed out after {timeout}s") from exc
+        except OSError as exc:
+            raise AdbError(f"Could not run adb: {exc}") from exc
+        if result.returncode != 0:
+            log.debug("adb exit %s: %s", result.returncode, result.stderr.strip())
+        return result
+
+    def start_server(self) -> None:
+        self.run("start-server", timeout=60)
+
+    def devices(self) -> list[AdbDeviceEntry]:
+        result = self.run("devices", "-l")
+        if result.returncode != 0:
+            raise AdbError(result.stderr.strip() or "adb devices failed")
+        return parse_devices_output(result.stdout)
+
+    def shell(self, serial: str, command: str, timeout: float = 30) -> RunResult:
+        check_shell_command_is_safe(command)
+        return self.run("shell", command, serial=serial, timeout=timeout)
+
+    def getprops(self, serial: str) -> dict[str, str]:
+        result = self.shell(serial, "getprop")
+        if result.returncode != 0:
+            raise AdbError(result.stderr.strip() or "getprop failed")
+        return parse_getprop_output(result.stdout)
+
+    def free_bytes(self, serial: str, path: str = "/sdcard") -> int | None:
+        result = self.shell(serial, f"df -k {shlex.quote(path)}")
+        if result.returncode != 0:
+            return None
+        return parse_df_free_bytes(result.stdout)

@@ -1,0 +1,194 @@
+"""Every message a user can see when something goes wrong.
+
+Keep wording plain: what happened, then what to do, as numbered steps. No jargon, no
+stack traces. Technical details go to the log file instead.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Guidance:
+    """A friendly explanation with steps the user can follow."""
+
+    title: str
+    message: str
+    steps: tuple[str, ...] = field(default_factory=tuple)
+    link: str | None = None
+    link_text: str | None = None
+
+    def as_text(self) -> str:
+        lines = [self.message]
+        lines += [f"{i}. {step}" for i, step in enumerate(self.steps, start=1)]
+        if self.link:
+            lines.append(self.link)
+        return "\n".join(lines)
+
+
+class PhoneBridgeError(Exception):
+    """An error that carries user-facing guidance."""
+
+    def __init__(self, guidance: Guidance, detail: str | None = None):
+        super().__init__(detail or guidance.title)
+        self.guidance = guidance
+        self.detail = detail
+
+
+# --- iPhone -----------------------------------------------------------------------------
+
+APPLE_DRIVER_MISSING = Guidance(
+    title="Apple's iPhone driver isn't installed",
+    message=(
+        "Windows needs Apple's free device driver to talk to an iPhone. "
+        "It comes with Apple's \"Apple Devices\" app or with iTunes."
+    ),
+    steps=(
+        "Open the Microsoft Store and install \"Apple Devices\" (Windows 10 or 11). "
+        "If it isn't offered, install \"iTunes\" instead.",
+        "Open it once, then close it.",
+        "Unplug the iPhone and plug it back in.",
+        "Click \"Check again\" in PhoneBridge.",
+    ),
+    link="https://apps.microsoft.com/detail/9np83lwlpz9k",
+    link_text="Get Apple Devices from the Microsoft Store",
+)
+
+APPLE_DRIVER_NOT_RUNNING = Guidance(
+    title="Apple's iPhone service isn't running",
+    message="Apple's device driver is installed, but its background service isn't responding.",
+    steps=(
+        "Restart your PC. This usually starts the service again.",
+        "If that doesn't help, open the \"Apple Devices\" app (or iTunes) once.",
+        "Click \"Check again\" in PhoneBridge.",
+    ),
+)
+
+IPHONE_NOT_FOUND = Guidance(
+    title="No iPhone found",
+    message="PhoneBridge can't see an iPhone on any USB port.",
+    steps=(
+        "Plug the iPhone in with a cable that can carry data (some charging-only cables can't).",
+        "Unlock the iPhone.",
+        "Try a different USB port, ideally one directly on the PC rather than a hub.",
+    ),
+)
+
+IPHONE_WAITING_FOR_TRUST = Guidance(
+    title="Tap \"Trust\" on your iPhone",
+    message="Your iPhone is asking whether to trust this computer.",
+    steps=(
+        "Unlock your iPhone.",
+        "Tap \"Trust\" when asked \"Trust This Computer?\".",
+        "Enter your iPhone passcode if asked.",
+    ),
+)
+
+IPHONE_TRUST_DENIED = Guidance(
+    title="The iPhone doesn't trust this computer",
+    message="\"Don't Trust\" was tapped on the iPhone, so PhoneBridge can't read it.",
+    steps=(
+        "Unplug the iPhone.",
+        "On the iPhone, open Settings > General > Transfer or Reset iPhone > Reset > "
+        "Reset Location & Privacy. This only resets trust and privacy choices; "
+        "it does not erase any data.",
+        "Plug it back in and tap \"Trust\" this time.",
+    ),
+)
+
+IPHONE_LOCKED = Guidance(
+    title="Unlock your iPhone",
+    message="The iPhone is locked with a passcode, so it can't be paired yet.",
+    steps=("Unlock the iPhone and keep the screen on.", "Click \"Check again\"."),
+)
+
+# --- Android ----------------------------------------------------------------------------
+
+ADB_MISSING = Guidance(
+    title="Android tools are needed",
+    message=(
+        "To talk to an Android phone, PhoneBridge uses Google's free \"platform-tools\" (ADB). "
+        "They're about 7 MB and come straight from Google."
+    ),
+    steps=("Click \"Download Android tools\" to get them.",),
+)
+
+ANDROID_NOT_FOUND = Guidance(
+    title="No Android phone found",
+    message=(
+        "PhoneBridge can't see an Android phone. Usually this means USB debugging is off "
+        "or the phone is only charging."
+    ),
+    steps=(
+        "On the Android phone, open Settings > About phone and tap \"Build number\" "
+        "7 times until it says you're a developer. On Samsung it's under "
+        "Settings > About phone > Software information.",
+        "Go back to Settings, open System > Developer options (on Samsung, Developer "
+        "options is at the bottom of Settings) and turn on \"USB debugging\".",
+        "Unplug and plug the phone back in. If a USB notification appears, choose "
+        "\"File transfer\".",
+        "If Windows still doesn't see it, install your phone maker's USB driver "
+        "(for example Samsung's USB driver).",
+    ),
+)
+
+ANDROID_UNAUTHORIZED = Guidance(
+    title="Allow USB debugging on your Android phone",
+    message="Your Android phone is asking whether to allow this computer.",
+    steps=(
+        "Unlock the Android phone.",
+        "Tick \"Always allow from this computer\" and tap \"Allow\".",
+        "If you don't see the prompt, unplug and plug the phone back in.",
+    ),
+)
+
+ANDROID_OFFLINE = Guidance(
+    title="The Android phone isn't responding",
+    message="The phone is connected but not answering.",
+    steps=(
+        "Unplug the phone and plug it back in.",
+        "If it keeps happening, turn USB debugging off and on again in Developer options.",
+    ),
+)
+
+ANDROID_TOO_OLD = Guidance(
+    title="This Android version is too old",
+    message="PhoneBridge needs Android 5.0 or newer, the same as WhatsApp.",
+)
+
+LOW_ANDROID_STORAGE = Guidance(
+    title="Not enough space on the Android phone",
+    message="The Android phone doesn't have enough free space for what you selected.",
+    steps=(
+        "Untick some categories, or",
+        "Free up space on the Android phone, then click \"Check again\".",
+    ),
+)
+
+# --- Both phones ---------------------------------------------------------------------
+
+MULTIPLE_IPHONES = Guidance(
+    title="More than one iPhone is connected",
+    message="Please leave only the iPhone you're moving from plugged in.",
+)
+MULTIPLE_ANDROIDS = Guidance(
+    title="More than one Android phone is connected",
+    message="Please leave only the Android phone you're moving to plugged in.",
+)
+
+# --- Backups ----------------------------------------------------------------------------
+
+WRONG_BACKUP_PASSWORD = Guidance(
+    title="That backup password didn't work",
+    message=(
+        "This is the password you chose when you turned on \"Encrypt local backup\", which is "
+        "not necessarily your iPhone passcode or Apple Account password."
+    ),
+    steps=(
+        "Check Caps Lock and try again.",
+        "If you can't remember it, on the iPhone go to Settings > General > Transfer or "
+        "Reset iPhone > Reset > Reset All Settings. This removes the backup password "
+        "without erasing your data, but it does reset Wi-Fi passwords and wallpaper.",
+    ),
+)
