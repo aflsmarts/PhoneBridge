@@ -38,6 +38,9 @@ class IPhoneInfo:
     product_type: str | None = None  # e.g. "iPhone14,5".
     ios_version: str | None = None
     detail: str | None = None  # Technical detail for the log when status is ERROR.
+    # False while the iPhone is still on its setup screens (nothing on it yet); None if
+    # it couldn't be read (for example before it trusts this PC).
+    setup_done: bool | None = None
 
     @property
     def trusted(self) -> bool:
@@ -46,6 +49,11 @@ class IPhoneInfo:
     @property
     def display_model(self) -> str:
         return self.model or self.product_type or "iPhone"
+
+    @property
+    def is_fresh(self) -> bool:
+        """Still on its setup screens, so restoring a backup replaces nothing."""
+        return self.setup_done is False
 
     @property
     def guidance(self) -> Guidance | None:

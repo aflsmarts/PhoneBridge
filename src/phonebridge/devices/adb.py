@@ -48,6 +48,15 @@ def subprocess_runner(args: Sequence[str], timeout: float) -> RunResult:
     return RunResult(proc.returncode, proc.stdout, proc.stderr)
 
 
+def subprocess_binary_runner(args: Sequence[str], timeout: float) -> tuple[int, bytes, str]:
+    """Like :func:`subprocess_runner`, but keeps stdout as bytes (for ``exec-out``)."""
+    kwargs = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
+    proc = subprocess.run(list(args), capture_output=True, timeout=timeout, **kwargs)
+    return proc.returncode, proc.stdout, proc.stderr.decode("utf-8", "replace")
+
+
 class AdbError(Exception):
     pass
 
@@ -63,32 +72,118 @@ _FORBIDDEN_COMMANDS = {
     "chmod", "chown", "setprop", "su",
 }
 _FORBIDDEN_PM = {"uninstall", "clear", "disable", "disable-user", "hide", "reset-permissions"}
-_SHELL_SEPARATORS = re.compile(r"(?:&&|\|\||;|\||`|\$\()")
+_OPERATOR_CHARS = ";&|()<>`"
+EXEC_OUT_ALLOWED = frozenset({"screencap -p"})
+# Screen recording streamed to the PC (nothing saved on the phone), up to 3 minutes.
+_SCREENRECORD = re.compile(r"^screenrecord --output-format=h264 --time-limit (\d{1,3}) -$")
+
+
+def exec_out_allowed(command: str) -> bool:
+    if command in EXEC_OUT_ALLOWED:
+        return True
+    match = _SCREENRECORD.match(command)
+    return bool(match) and 1 <= int(match.group(1)) <= 180
+
+# The one narrow exception to "no uninstall/disable" (Version 2, item 5: the opt-in Android
+# bloatware remover). Only these exact forms, for one package at a time, for user 0 only.
+# Both keep the app in the system image, so each has an undo below. Nothing else may call
+# :meth:`Adb.change_package_for_user`; a test checks that only the bloatware service does.
+PACKAGE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
+PACKAGE_CHANGES = {
+    "disable": "pm disable-user --user 0 {package}",
+    "uninstall": "pm uninstall --user 0 {package}",
+    "enable": "pm enable --user 0 {package}",  # undoes "disable"
+    "install-existing": "pm install-existing --user 0 {package}",  # undoes "uninstall"
+}
+
+
+def package_change_command(action: str, package: str) -> str:
+    if action not in PACKAGE_CHANGES:
+        raise UnsafeCommandError(f"Unknown package change {action!r}")
+    if not PACKAGE_NAME.match(package):
+        raise UnsafeCommandError(f"Not a package name: {package!r}")
+    return PACKAGE_CHANGES[action].format(package=package)
+
+
+# The one setting PhoneBridge may change (Version 2, item 7: the touch test), on and off
+# again, only through :meth:`Adb.set_pointer_location` after the user confirms.
+POINTER_LOCATION = "settings put system pointer_location {value}"
+
+
+def is_allowed_setting_change(command: str) -> bool:
+    return command in (POINTER_LOCATION.format(value=0), POINTER_LOCATION.format(value=1))
+
+
+def is_allowed_package_change(command: str) -> bool:
+    """True only for one of :data:`PACKAGE_CHANGES`, exactly, with a valid package name."""
+    words = command.split(" ")
+    if len(words) < 2:
+        return False
+    package = words[-1]
+    try:
+        return any(package_change_command(a, package) == command for a in PACKAGE_CHANGES)
+    except UnsafeCommandError:
+        return False
+
+
+def _split_commands(command: str) -> list[list[str]]:
+    """Split a shell line into simple commands, respecting quotes.
+
+    Quoted text (e.g. ``stat -c '%s|%n'``) stays one word; unquoted operators
+    (``;``, ``&&``, ``|``, ``$(``, backticks, redirection) separate commands.
+    """
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=_OPERATOR_CHARS)
+    lexer.whitespace_split = True
+    commands: list[list[str]] = [[]]
+    try:
+        tokens = list(lexer)
+    except ValueError as exc:
+        raise UnsafeCommandError(f"Could not parse shell command {command!r}") from exc
+    for token in tokens:
+        if token and all(ch in _OPERATOR_CHARS for ch in token):
+            if "<" in token or ">" in token:
+                raise UnsafeCommandError(f"Redirection is not allowed: {command!r}")
+            commands.append([])
+        else:
+            if token.endswith("$") and token != "$":
+                token = token[:-1]  # "$(" splits as "...$" + "("
+            if token == "$":
+                continue
+            commands[-1].append(token)
+    return [c for c in commands if c]
 
 
 def check_shell_command_is_safe(command: str) -> None:
     """Raise :class:`UnsafeCommandError` if ``command`` could delete or modify phone data.
 
-    This is a safety net against programming mistakes, not a sandbox. It looks at every
-    command in a chained or piped shell line, and also rejects output redirection, which
-    could overwrite a file.
+    This is a safety net against programming mistakes, not a sandbox. It checks every
+    command in a chained, piped or substituted shell line and rejects redirection,
+    which could overwrite a file.
     """
-    if ">" in command:
-        raise UnsafeCommandError(f"Output redirection is not allowed: {command!r}")
-    for segment in _SHELL_SEPARATORS.split(command):
-        try:
-            words = shlex.split(segment)
-        except ValueError as exc:
-            raise UnsafeCommandError(f"Could not parse shell command {command!r}") from exc
-        if not words:
-            continue
+    for words in _split_commands(command):
         program = words[0].rsplit("/", 1)[-1]
         if program in _FORBIDDEN_COMMANDS:
             raise UnsafeCommandError(f"Refusing to run {program!r} on the phone")
         if program in {"pm", "cmd"} and any(w in _FORBIDDEN_PM for w in words[1:3]):
             raise UnsafeCommandError(f"Refusing to run package command: {command!r}")
-        if program == "content" and len(words) > 1 and words[1] in {"delete", "update"}:
+        if program == "content" and len(words) > 1 and words[1] in {"delete", "update", "insert"}:
             raise UnsafeCommandError(f"Refusing to change content providers: {command!r}")
+        if program == "settings" and len(words) > 1 and words[1] in {"put", "delete", "reset"}:
+            raise UnsafeCommandError(f"Refusing to change phone settings: {command!r}")
+        if program == "logcat" and any(w in {"-c", "--clear", "-C"} for w in words[1:]):
+            raise UnsafeCommandError(f"Refusing to clear the phone's logs: {command!r}")
+        if program == "find" and any(w in {"-delete", "-exec", "-execdir", "-ok"} for w in words):
+            if "-delete" in words or not _find_exec_is_stat(words):
+                raise UnsafeCommandError(f"Refusing find with actions: {command!r}")
+
+
+def _find_exec_is_stat(words: list[str]) -> bool:
+    """``find ... -exec stat ...`` is the one read-only action we use."""
+    for i, word in enumerate(words):
+        if word in {"-exec", "-execdir", "-ok"}:
+            if i + 1 >= len(words) or words[i + 1] not in {"stat", "ls"}:
+                return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -187,6 +282,108 @@ class Adb:
     def shell(self, serial: str, command: str, timeout: float = 30) -> RunResult:
         check_shell_command_is_safe(command)
         return self.run("shell", command, serial=serial, timeout=timeout)
+
+    def exec_out(self, serial: str, command: str, timeout: float = 60) -> bytes:
+        """Stream a read-only command's raw output straight to the PC (nothing is left on
+        the phone). Only the commands in :data:`EXEC_OUT_ALLOWED` can run."""
+        if not exec_out_allowed(command):
+            raise UnsafeCommandError(f"Refusing exec-out {command!r}")
+        binary = getattr(self._run, "binary", None) or subprocess_binary_runner
+        cmd = [self.adb_path, "-s", serial, "exec-out", *command.split()]
+        log.debug("adb exec-out %s", command)
+        try:
+            code, out, err = binary(cmd, timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise AdbError(f"adb exec-out {command} timed out") from exc
+        except OSError as exc:
+            raise AdbError(f"Could not run adb: {exc}") from exc
+        if code != 0:
+            raise AdbError(err.strip() or f"exec-out {command} failed")
+        return out
+
+    def install(self, serial: str, apks: Sequence[Path], timeout: float = 600) -> RunResult:
+        """Install a new app. Never with ``-r`` (replace) or ``-d`` (downgrade): an app
+        that's already installed is left exactly as it is."""
+        if not apks:
+            raise ValueError("No APK given")
+        names = [str(a) for a in apks]
+        if any(n.startswith("-") for n in names):
+            raise UnsafeCommandError("Install options aren't allowed")
+        if len(names) == 1:
+            return self.run("install", names[0], serial=serial, timeout=timeout)
+        return self.run("install-multiple", *names, serial=serial, timeout=timeout)
+
+    def change_package_for_user(self, serial: str, action: str, package: str, *,
+                                user_confirmed: bool) -> RunResult:
+        """The bloatware remover's only way to turn off, remove-for-user or bring back an app.
+
+        See :data:`PACKAGE_CHANGES`. Every call is logged at INFO so the log shows exactly
+        what changed on which phone.
+        """
+        if not user_confirmed:
+            raise PermissionError("Changing an app needs the user's confirmation")
+        command = package_change_command(action, package)
+        log.info("Package change on %s: %s", serial, command)
+        return self.run("shell", command, serial=serial, timeout=60)
+
+    def set_pointer_location(self, serial: str, on: bool, *, user_confirmed: bool) -> RunResult:
+        """Turns Android's "Pointer location" developer overlay on or off for the touch
+        test. Turning it on needs confirmation; turning it off never does."""
+        if on and not user_confirmed:
+            raise PermissionError("Turning on Pointer location needs the user's confirmation")
+        command = POINTER_LOCATION.format(value=1 if on else 0)
+        log.info("Pointer location %s on %s", "on" if on else "off", serial)
+        return self.run("shell", command, serial=serial, timeout=20)
+
+    REBOOT_MODES = frozenset({"recovery", "bootloader"})
+
+    def reboot_into(self, serial: str, mode: str, *, user_confirmed: bool) -> RunResult:
+        """Restart the phone into its recovery menu or bootloader. Only a restart: nothing
+        is erased, and PhoneBridge never sends a wipe, flash or unlock command."""
+        if not user_confirmed:
+            raise PermissionError("Restarting the phone needs the user's confirmation")
+        if mode not in self.REBOOT_MODES:
+            raise UnsafeCommandError(f"Refusing reboot mode {mode!r}")
+        log.info("Restarting %s into %s", serial, mode)
+        return self.run("reboot", mode, serial=serial, timeout=30)
+
+    def restart_server(self) -> None:
+        """Restart ADB on the PC (not the phone). Phones then ask to allow USB debugging
+        again if they hadn't been allowed."""
+        self.run("kill-server", timeout=30)
+        self.start_server()
+
+    def bugreport(self, serial: str, destination: Path, timeout: float = 900) -> RunResult:
+        """``adb bugreport`` saved as a zip on the PC (read-only for the phone's data)."""
+        return self.run("bugreport", str(destination), serial=serial, timeout=timeout)
+
+    # ADB over Wi-Fi (opt-in; see services/android_advanced.py) -----------------------------
+
+    _HOST_PORT = re.compile(r"^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$")
+
+    def tcpip(self, serial: str, port: int = 5555) -> RunResult:
+        if not 1024 <= port <= 65535:
+            raise UnsafeCommandError("Bad port")
+        return self.run("tcpip", str(port), serial=serial, timeout=30)
+
+    def connect(self, host_port: str) -> RunResult:
+        if not self._HOST_PORT.match(host_port):
+            raise UnsafeCommandError(f"Not an address: {host_port!r}")
+        return self.run("connect", host_port, timeout=30)
+
+    def pair(self, host_port: str, code: str) -> RunResult:
+        if not self._HOST_PORT.match(host_port) or not re.fullmatch(r"\d{6}", code):
+            raise UnsafeCommandError("Pairing needs an address and a 6-digit code")
+        return self.run("pair", host_port, code, timeout=30)
+
+    def usb_only(self, serial: str) -> RunResult:
+        """Puts the phone's ADB back to USB only (closes the network port)."""
+        return self.run("usb", serial=serial, timeout=30)
+
+    def disconnect(self, host_port: str) -> RunResult:
+        if not self._HOST_PORT.match(host_port):
+            raise UnsafeCommandError(f"Not an address: {host_port!r}")
+        return self.run("disconnect", host_port, timeout=30)
 
     def getprops(self, serial: str) -> dict[str, str]:
         result = self.shell(serial, "getprop")
