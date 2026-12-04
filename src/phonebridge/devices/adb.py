@@ -75,6 +75,38 @@ _FORBIDDEN_PM = {"uninstall", "clear", "disable", "disable-user", "hide", "reset
 _OPERATOR_CHARS = ";&|()<>`"
 EXEC_OUT_ALLOWED = frozenset({"screencap -p"})
 
+# The one narrow exception to "no uninstall/disable" (Version 2, item 5: the opt-in Android
+# bloatware remover). Only these exact forms, for one package at a time, for user 0 only.
+# Both keep the app in the system image, so each has an undo below. Nothing else may call
+# :meth:`Adb.change_package_for_user`; a test checks that only the bloatware service does.
+PACKAGE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
+PACKAGE_CHANGES = {
+    "disable": "pm disable-user --user 0 {package}",
+    "uninstall": "pm uninstall --user 0 {package}",
+    "enable": "pm enable --user 0 {package}",  # undoes "disable"
+    "install-existing": "pm install-existing --user 0 {package}",  # undoes "uninstall"
+}
+
+
+def package_change_command(action: str, package: str) -> str:
+    if action not in PACKAGE_CHANGES:
+        raise UnsafeCommandError(f"Unknown package change {action!r}")
+    if not PACKAGE_NAME.match(package):
+        raise UnsafeCommandError(f"Not a package name: {package!r}")
+    return PACKAGE_CHANGES[action].format(package=package)
+
+
+def is_allowed_package_change(command: str) -> bool:
+    """True only for one of :data:`PACKAGE_CHANGES`, exactly, with a valid package name."""
+    words = command.split(" ")
+    if len(words) < 2:
+        return False
+    package = words[-1]
+    try:
+        return any(package_change_command(a, package) == command for a in PACKAGE_CHANGES)
+    except UnsafeCommandError:
+        return False
+
 
 def _split_commands(command: str) -> list[list[str]]:
     """Split a shell line into simple commands, respecting quotes.
@@ -258,6 +290,19 @@ class Adb:
         if len(names) == 1:
             return self.run("install", names[0], serial=serial, timeout=timeout)
         return self.run("install-multiple", *names, serial=serial, timeout=timeout)
+
+    def change_package_for_user(self, serial: str, action: str, package: str, *,
+                                user_confirmed: bool) -> RunResult:
+        """The bloatware remover's only way to turn off, remove-for-user or bring back an app.
+
+        See :data:`PACKAGE_CHANGES`. Every call is logged at INFO so the log shows exactly
+        what changed on which phone.
+        """
+        if not user_confirmed:
+            raise PermissionError("Changing an app needs the user's confirmation")
+        command = package_change_command(action, package)
+        log.info("Package change on %s: %s", serial, command)
+        return self.run("shell", command, serial=serial, timeout=60)
 
     def getprops(self, serial: str) -> dict[str, str]:
         result = self.shell(serial, "getprop")

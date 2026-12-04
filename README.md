@@ -10,7 +10,8 @@ either phone.
 > Android to Android moves photos, files, music, recordings and phone contacts. iPhone to
 > iPhone backs up the old iPhone and guides Quick Start, or restores the backup onto a new
 > iPhone that isn't set up yet. There is a Windows installer. Version 2 (the phone toolkit)
-> is under way: Device info, Files on iPhone, Files on Android, Apps and Backups are in.
+> is under way: Device info, Files on iPhone, Files on Android, Apps, Backups and
+> Preinstalled apps (Android) are in.
 
 ## Installing on Windows
 
@@ -263,6 +264,29 @@ on Android:
   documents to a PC folder, keeping folders and dates. Running it again copies only what's
   new; a pulled cable just means running it again. App data isn't reachable without root.
 
+### Preinstalled apps (Android only, opt-in)
+
+Turns off, or removes for the phone's user, apps the phone maker or carrier preinstalled.
+It is hidden until you tick "I understand", and it is careful on purpose:
+
+- Only preinstalled apps are offered. Apps the phone needs (home screen, keyboard, calls,
+  messages, Play Store, Google Play services, system parts, chip-maker services) are never
+  listed, and the service refuses them even if asked. Apps you installed yourself aren't
+  listed either: removing those for the user would delete them for good.
+- You tick each app. Nothing is changed in bulk without a tick per app, and PhoneBridge
+  asks once more, naming every app.
+- Only two commands are ever sent, one app at a time: `pm disable-user --user 0` (Turn
+  off) and `pm uninstall --user 0` (Remove for this user, Android 8+). Both keep the
+  original app in the system image. No root, no system partition changes, no `pm clear`.
+- Each change is saved straight away in a restore list on the PC
+  (`%LOCALAPPDATA%\PhoneBridge\bloatware-restore-list.json`: app, what was done, date,
+  phone serial and model). Restore brings an app back (`pm enable` or `pm install-existing`)
+  one at a time or all at once. A factory reset also brings every app back.
+- It frees less space than people expect: the original copy stays in read-only system
+  storage. Only updates and app data go, and only with "Remove for this user".
+- After each change PhoneBridge reads the app's state back from the phone instead of
+  trusting pm's message. Apps the phone protects are reported as not changed.
+
 ## Setting up a Windows PC to run it from source
 
 1. **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/windows/).
@@ -436,6 +460,10 @@ contacts and gallery apps. Before a release, test these on real devices:
 - APK install on Xiaomi ("Install via USB"), Samsung and Pixel, including split APKs and
   Play Protect prompts; `exec-out screencap` on Android 5 to 7 (line-ending quirks); and
   finding Apple Devices / iTunes backups in both Windows locations.
+- Preinstalled apps: Turn off and Remove for this user, then Restore, on Samsung (One UI),
+  Xiaomi (MIUI/HyperOS), Oppo/Realme and Pixel phones on Android 8 to 15, and Turn off on an
+  Android 6/7 phone; check which packages each maker protects and that the core list hides
+  every launcher and keyboard they ship.
 - The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
   and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and
