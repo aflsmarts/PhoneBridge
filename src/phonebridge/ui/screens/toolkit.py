@@ -52,7 +52,8 @@ class ToolkitScreen(Screen):
         self.set_phones([])
 
     def add_tool(self, widget: QWidget, title: str, kinds: tuple[str, ...] = ("iphone", "android")) -> None:
-        """Add a tab; it shows only while the picked phone is one of ``kinds``."""
+        """Add a tab; it shows only while the picked phone is one of ``kinds``. Include
+        "none" for a tool that is useful with no phone ready (the connection doctor)."""
         self.tabs.addTab(widget, title)
         self._kinds[widget] = kinds
         self._update_tabs()
@@ -61,7 +62,8 @@ class ToolkitScreen(Screen):
         phone = self.phone
         for index in range(self.tabs.count()):
             kinds = self._kinds.get(self.tabs.widget(index), ())
-            self.tabs.setTabVisible(index, phone is None or phone.kind in kinds)
+            self.tabs.setTabVisible(index, (phone.kind if phone else "none") in kinds)
+        self.tabs.setVisible(phone is not None or any("none" in k for k in self._kinds.values()))
 
     @property
     def phone(self) -> PhoneRef | None:
@@ -85,9 +87,8 @@ class ToolkitScreen(Screen):
         self.phone_combo.setEnabled(bool(phones))
         self.refresh_button.setEnabled(bool(phones))
         self.empty.show_guidance(None if phones else NO_PHONE, Tone.INFO)
-        self.tabs.setVisible(bool(phones))
+        self._update_tabs()
         if self.phone != current:
-            self._update_tabs()
             self.phone_changed.emit(self.phone)
 
     def _on_index(self, _index: int) -> None:

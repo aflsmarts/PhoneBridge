@@ -34,6 +34,9 @@ class AndroidFaults:
     unauthorized: bool = False
     disconnect_after_pulls: int | None = None  # Unplug the (old) phone during pull N+1.
     contacts_readable: bool = True  # Some phones won't let ADB read contacts.
+    allow_after_adb_restart: bool = True  # Restarting ADB makes the phone ask again (and
+    # the user taps Allow).
+    has_dropbox: bool = True  # Some phones don't share crash history over ADB.
 
 
 @dataclass
@@ -64,6 +67,11 @@ class SimulatedAndroid:
     # Packages this phone protects, so pm refuses to change them (as real phones do).
     protected_packages: set[str] = field(default_factory=lambda: {"com.facebook.services"})
     package_changes: list[str] = field(default_factory=list)
+    # Troubleshooting (read-only): crash entries as (tag, package), reboots asked for.
+    crash_entries: list[tuple[str, str]] = field(default_factory=lambda: [
+        ("data_app_crash", "com.spotify.music")] * 4 + [("data_app_anr", "com.whatsapp")])
+    reboots: list[str] = field(default_factory=list)
+    adb_restarts: int = 0
     installs: list[list[str]] = field(default_factory=list)
     screenshots: int = 0
     battery_level: int = 76
@@ -105,6 +113,17 @@ class SimulatedAndroid:
                 return RunResult(1, "", f"error: device '{args[1]}' not found")
             args = args[2:]
         if args == ["start-server"]:
+            return RunResult(0, "", "")
+        if args == ["kill-server"]:
+            self.adb_restarts += 1
+            if self.faults.allow_after_adb_restart:
+                self.faults.unauthorized = False
+            return RunResult(0, "", "")
+        if args[:1] == ["reboot"]:
+            if not self.connected:
+                return RunResult(1, "", "error: no devices/emulators found")
+            assert args[1:] in (["recovery"], ["bootloader"]), args
+            self.reboots.append(args[1])
             return RunResult(0, "", "")
         if args == ["devices", "-l"]:
             if not self.connected:
@@ -294,6 +313,45 @@ class SimulatedAndroid:
             if self.battery_cycles is not None and self.sdk >= 34:
                 lines.append(f"  Charge cycle count: {self.battery_cycles}")
             return RunResult(0, "\n".join(lines) + "\n", "")
+        if program == "du":
+            lines = []
+            for child in sorted(self.root.iterdir()):
+                size = sum(p.stat().st_size for p in child.rglob("*") if p.is_file()) \
+                    if child.is_dir() else child.stat().st_size
+                lines.append(f"{(size + 1023) // 1024}\t{SDCARD}/{child.name}")
+            lines.append(f"{40 * 1024 * 1024}\t{SDCARD}/Movies")  # A big folder.
+            return RunResult(1, "\n".join(lines) + "\n",
+                             f"du: {SDCARD}/Android/data: Permission denied\n")
+        if program == "dumpsys" and words[1:2] == ["dropbox"]:
+            if not self.faults.has_dropbox:
+                return RunResult(0, "", "")
+            tag = words[-1]
+            out = []
+            for n, (entry_tag, package) in enumerate(self.crash_entries):
+                if entry_tag == tag:
+                    out += ["========================================",
+                            f"2026-11-{20 + n} 10:0{n}:00 {tag} (text, 1200 bytes)",
+                            f"Process: {package}", "Flags: 0x38c83e44",
+                            "java.lang.IllegalStateException: simulated", ""]
+            return RunResult(0, "Drop box contents: %d entries\n" % len(out) + "\n".join(out),
+                             "")
+        if program == "dumpsys" and words[1:2] == ["batterystats"]:
+            return RunResult(0, "Statistics since last charge:\n  Estimated power use (mAh):\n"
+                                "    Capacity: 4410, Computed drain: 1210, actual drain: 1200\n"
+                                "    Screen: 420\n    Uid 1000: 80.5\n"
+                                "    Uid u0a171: 312 ( cpu=200 wake=12 )\n"
+                                "    Uid u0a95: 41.2 ( cpu=30 )\n    Uid u0a12: 0\n", "")
+        if program == "pm" and words[1:4] == ["list", "packages", "-U"]:
+            uids = {"com.spotify.music": 10171, "com.whatsapp": 10095,
+                    "com.android.chrome": 10012}
+            return RunResult(0, "".join(f"package:{p} uid:{uids.get(p, 10500 + i)}\n"
+                                        for i, (p, _v, _s) in enumerate(self.packages)), "")
+        if program == "logcat":
+            assert "-d" in words, "logcat must only be dumped"
+            return RunResult(0, "--------- beginning of main\n"
+                                "11-30 10:00:00.000  1000  1000 I ActivityManager: Start proc\n"
+                                "11-30 10:00:01.000 10171 10171 E AndroidRuntime: FATAL "
+                                "EXCEPTION: main\n", "")
         if program == "cat" and words[-1].startswith("/sys/class/power_supply/battery/"):
             name = words[-1].rsplit("/", 1)[-1]
             values = {"charge_full_design": "4410000", "charge_full": "3880000"}
@@ -399,7 +457,9 @@ class UsbHub:
             if phone is None:
                 return RunResult(1, "", f"error: device '{args[2]}' not found")
             return phone(args, timeout)
-        if args[1:] == ["start-server"]:
+        if args[1:] in (["start-server"], ["kill-server"]):
+            for phone in self.phones.values():
+                phone(args, timeout)
             return RunResult(0, "", "")
         if len(self.phones) == 1:
             return next(iter(self.phones.values()))(args, timeout)

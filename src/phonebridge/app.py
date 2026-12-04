@@ -105,6 +105,9 @@ def main(argv: list[str] | None = None) -> int:
         info_backend = demo.iphone
         files_backend = demo.iphone_files
         apps_backend = demo.iphone
+        diagnostics_backend = demo.iphone
+        screen_backend = demo.iphone
+        tools_folder = demo.root / "tools"
         work_dir = demo.work_dir
         adb_provider = lambda: demo.adb  # noqa: E731
     else:
@@ -123,6 +126,14 @@ def main(argv: list[str] | None = None) -> int:
         from phonebridge.devices.app_list import PyMobileDeviceAppsBackend
 
         apps_backend = PyMobileDeviceAppsBackend()
+        from phonebridge.devices.iphone_diagnostics import PyMobileDeviceDiagnosticsBackend
+
+        diagnostics_backend = PyMobileDeviceDiagnosticsBackend()
+        from phonebridge.paths import tools_dir
+        from phonebridge.services.mirror_service import PyMobileDeviceScreenBackend
+
+        screen_backend = PyMobileDeviceScreenBackend()
+        tools_folder = tools_dir()
         work_dir = default_work_dir()
 
     window = MainWindow(log_path=str(log_path))
@@ -370,7 +381,59 @@ def main(argv: list[str] | None = None) -> int:
     restore_list = RestoreList.load((demo.root if demo else app_data_dir()) / RESTORE_FILE)
     bloat_flow = BloatwareFlow(bloat_panel, BloatwareService(adb_provider, restore_list),
                                confirm)
-    tools = (info_flow, files_flow, android_files_flow, apps_flow, backups_flow, bloat_flow)
+    from phonebridge.services.connection_doctor import ConnectionDoctor
+    from phonebridge.services.health_check import HealthCheckService
+    from phonebridge.services.logs_service import LogsService
+    from phonebridge.services.recovery_helpers import RecoveryHelpers
+    from phonebridge.ui.toolkit.troubleshoot import (
+        DoctorFlow,
+        DoctorPanel,
+        TroubleshootFlow,
+        TroubleshootPanel,
+    )
+
+    recovery = RecoveryHelpers(adb_provider, diagnostics_backend)
+    trouble_panel = TroubleshootPanel()
+    toolkit.add_tool(trouble_panel, "Troubleshoot")
+    doctor_panel = DoctorPanel()
+    toolkit.add_tool(doctor_panel, "Connection doctor", kinds=("iphone", "android", "none"))
+    logs_root = (demo.root / "logs") if demo else Path.home() / "Documents" / "PhoneBridge logs"
+    def choose_pdf(name: str) -> Path | None:
+        chosen, _filter = QFileDialog.getSaveFileName(
+            window, "Save the diagnostics report", str(Path.home() / "Documents" / name),
+            "PDF files (*.pdf)")
+        return Path(chosen) if chosen else None
+
+    trouble_flow = TroubleshootFlow(
+        trouble_panel, HealthCheckService(adb_provider, info_backend, diagnostics_backend),
+        LogsService(adb_provider, diagnostics_backend, logs_root), recovery, confirm,
+        open_path=open_path, choose_pdf=choose_pdf)
+    from phonebridge.services.mirror_service import MirrorService
+    from phonebridge.ui.toolkit.pc_cleanup import PcCleanupFlow, PcCleanupPanel
+    from phonebridge.ui.toolkit.screen import ScreenFlow, ScreenPanel
+
+    screen_panel = ScreenPanel()
+    toolkit.add_tool(screen_panel, "Screen")
+    mirror = MirrorService(adb_provider, tools_folder, screen_backend)
+    screen_flow = ScreenFlow(screen_panel, mirror, open_path=open_path)
+    cleanup_panel = PcCleanupPanel()
+    toolkit.add_tool(cleanup_panel, "PC clean-up", kinds=("iphone", "android", "none"))
+
+    def choose_vcf() -> Path | None:
+        chosen, _filter = QFileDialog.getOpenFileName(window, "Choose a contacts file", "",
+                                                      "Contacts (*.vcf)")
+        return Path(chosen) if chosen else None
+
+    cleanup_flow = PcCleanupFlow(cleanup_panel, choose_folder, choose_vcf, confirm)
+    doctor_flow = DoctorFlow(
+        doctor_panel,
+        ConnectionDoctor(adb_provider, diagnostics_backend,
+                         lambda url: QDesktopServices.openUrl(QUrl(url))),
+        recovery, adb_available=lambda: adb_provider() is not None,
+        check_again=poller.poll_now, confirm=confirm)
+    poller.snapshot.connect(doctor_flow.show_snapshot)
+    tools = (info_flow, files_flow, android_files_flow, apps_flow, backups_flow, bloat_flow,
+             trouble_flow, screen_flow)
     for tool in tools[2:]:
         toolkit.phone_changed.connect(tool.show_phone)
         toolkit.refresh_clicked.connect(tool.refresh)
@@ -380,7 +443,8 @@ def main(argv: list[str] | None = None) -> int:
 
     def can_close() -> bool:
         if (files_flow.busy or android_files_flow.busy or backups_flow.busy
-                or bloat_flow.busy) and not confirm(
+                or bloat_flow.busy or trouble_flow.busy or doctor_flow.busy
+                or cleanup_flow.busy) and not confirm(
                 "Stop copying files and quit?",
                 "Files already copied are safe. An unfinished file carries on next time."):
             return False
@@ -399,8 +463,9 @@ def main(argv: list[str] | None = None) -> int:
         poller.shutdown()
         transfer_flow.close()
         move_flow.close()
-        for tool in tools:
+        for tool in (*tools, doctor_flow, cleanup_flow):
             tool.wait()
+        mirror.stop_all()
         backups_flow.close_backup()
         backup_flow.close()
         if demo is not None:

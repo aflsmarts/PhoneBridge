@@ -1241,6 +1241,128 @@ def scenario_bloatware(root: Path) -> ScenarioResult:
     return r
 
 
+def scenario_troubleshooting(root: Path) -> ScenarioResult:
+    from phonebridge.devices.android import AndroidDetector
+    from phonebridge.domain.devices import IPhoneStatus
+    from phonebridge.services.connection_doctor import ConnectionDoctor, Fix, Status, diagnose
+    from phonebridge.services.device_info_service import PhoneRef
+    from phonebridge.services.device_monitor import DeviceMonitor
+    from phonebridge.services.health_check import HealthCheckService
+    from phonebridge.services.logs_service import LogsService
+    from phonebridge.services.recovery_helpers import IPHONE_LEFT_RECOVERY, RecoveryHelpers
+    from phonebridge.transfer.target import DeviceDisconnected
+
+    r = ScenarioResult("Toolkit: troubleshooting", "An iPhone waiting for Trust and an Android "
+                       "phone not yet allowed are fixed from the connection doctor; health "
+                       "check, logs with a cable pull, and recovery restarts.")
+    phone = SimulatedAndroid(root / "phone", serial="TS1",
+                             faults=AndroidFaults(unauthorized=True))
+    adb = Adb("adb", runner=phone)
+    iphone = SimulatedIPhone()
+    iphone.status = IPhoneStatus.WAITING_FOR_TRUST
+    monitor = DeviceMonitor(iphone, AndroidDetector(lambda: adb))
+    findings = diagnose(monitor.poll(), True)
+    fixes = [f.fix for f in findings if f.status is Status.PROBLEM]
+    r.check("Both problems found, each with a fix", fixes == [Fix.ASK_TRUST, Fix.RESTART_ADB])
+    doctor = ConnectionDoctor(lambda: adb, iphone, lambda _u: None)
+    for finding in findings:
+        if finding.fix is not None:
+            doctor.apply(finding)
+    r.check("After the fixes every check passes",
+            all(f.status is Status.OK for f in diagnose(monitor.poll(), True)))
+
+    android_ref = PhoneRef("android", phone.serial, "Pixel 6a")
+    iphone_ref = PhoneRef("iphone", iphone.udid, iphone.name)
+    health = HealthCheckService(lambda: adb, iphone, iphone)
+    report = health.check(android_ref)
+    r.check("Android health check names the crashing app and the battery hog",
+            {"com.spotify.music keeps crashing", "com.spotify.music uses the most battery"}
+            <= {i.title for i in report.issues})
+    r.check("iPhone health check counts crash reports and says what USB can't show",
+            health.check(iphone_ref).crash_report_count == 4)
+
+    logs = LogsService(lambda: adb, iphone, root / "logs")
+    iphone.connected = False
+    try:
+        logs.save(iphone_ref, 5)
+        r.check("Unplugged iPhone reported", False)
+    except DeviceDisconnected:
+        r.check("Unplugged iPhone reported", True)
+    iphone.connected = True
+    saved = logs.save(iphone_ref, 5)
+    r.check("Crash reports copied, still on the iPhone",
+            saved.crash_reports == 4 and len(iphone.crash_files) == 4)
+    android_logs = logs.save(android_ref)
+    r.check("Android log, crashes and freezes saved to the PC", len(android_logs.files) == 3)
+
+    helpers = RecoveryHelpers(lambda: adb, iphone)
+    helpers.android_restart(phone.serial, "bootloader", user_confirmed=True)
+    iphone.in_recovery = True
+    r.check("Restarts only, nothing erased",
+            phone.reboots == ["bootloader"]
+            and helpers.iphone_leave_recovery(user_confirmed=True) is IPHONE_LEFT_RECOVERY
+            and iphone.writes == 0 and not phone.files())
+    bad = [c for c in phone.shell_log if any(w in f" {c} " for w in DESTRUCTIVE_WORDS)
+           or c.startswith("logcat -c")]
+    r.check("Nothing was deleted or cleared on the phone", not bad, "; ".join(bad))
+    return r
+
+
+def scenario_pc_cleanup_and_report(root: Path) -> ScenarioResult:
+    from phonebridge.services.backups_service import backup_android_media
+    from phonebridge.services.contacts_cleanup import clean_contacts
+    from phonebridge.services.device_info_service import PhoneRef
+    from phonebridge.services.diagnostics_report import build_report_html
+    from phonebridge.services.duplicates import find_duplicates, move_to_review, put_back
+    from phonebridge.services.health_check import HealthCheckService
+    from phonebridge.services.mirror_service import MirrorService
+    from phonebridge.simulator.old_android import make_old_phone
+
+    r = ScenarioResult("Toolkit: PC clean-up, report and screen", "Back up an Android phone, "
+                       "find duplicate photos in the PC copy and move them to review, merge "
+                       "duplicate contacts into a new file, make a report without IDs, and "
+                       "view an iPhone screen.")
+    old = make_old_phone(root / "old")
+    camera = old.root / "DCIM" / "Camera"
+    first = next(p for p in sorted(camera.iterdir()) if p.is_file())
+    (old.root / "Download").mkdir(exist_ok=True)
+    (old.root / "Download" / f"{first.stem} copy{first.suffix}").write_bytes(first.read_bytes())
+    adb = Adb("adb", runner=old)
+    copy = root / "pc-copy"
+    backup_android_media(adb, old.serial, copy, lambda _p: None)
+    on_phone = sorted(old.files())
+    scan = find_duplicates(copy)
+    r.check("The duplicate photo is found in the PC copy", scan.extra_count == 1
+            and scan.groups[0].keep.parent.name == "Camera")
+    count = sum(1 for p in copy.rglob("*") if p.is_file())
+    move_to_review(scan, user_confirmed=True)
+    r.check("Moved to review, nothing deleted",
+            sum(1 for p in copy.rglob("*") if p.is_file() and p.suffix != ".csv") == count)
+    r.check("Put back restores it", put_back(copy) == 1)
+    r.check("The phone itself was never touched",
+            sorted(old.files()) == on_phone and old.pushes == 0)
+
+    vcf = root / "contacts.vcf"
+    vcf.write_text("BEGIN:VCARD\r\nFN:Ana\r\nTEL:+44 7700 900123\r\nEND:VCARD\r\n"
+                   "BEGIN:VCARD\r\nFN:Ana Silva\r\nTEL:07700 900123\r\nEND:VCARD\r\n",
+                   encoding="utf-8")
+    original = vcf.read_bytes()
+    cleaned = clean_contacts(vcf)
+    r.check("Contacts merged into a new file, original kept",
+            cleaned.after == 1 and vcf.read_bytes() == original and cleaned.output.is_file())
+
+    iphone = SimulatedIPhone()
+    report = HealthCheckService(lambda: None, iphone, iphone).check(
+        PhoneRef("iphone", iphone.udid, iphone.name))
+    html = build_report_html(report, include_ids=False)
+    r.check("Report leaves out serial number and IMEI by default",
+            "F2LSIMULATED" not in html and "356789104512345" not in html)
+    frame = MirrorService(lambda: None, root, iphone).iphone_frame(iphone.udid)
+    r.check("iPhone screen view returns a picture, nothing written", frame.startswith(b"\x89PNG")
+            and iphone.writes == 0)
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -1269,6 +1391,8 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_android_files_and_apps,
     scenario_backups_apks_screenshots,
     scenario_bloatware,
+    scenario_troubleshooting,
+    scenario_pc_cleanup_and_report,
 ]
 
 

@@ -242,6 +242,21 @@ def cached_library() -> list[SampleFile]:
     return _LIBRARY_CACHE
 
 
+def simulated_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
+    """A plain one-colour PNG, made without Qt or Pillow."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+    row = b"\x00" + bytes(rgb) * width
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b""))
+
+
 # --- Backup backend ---------------------------------------------------------------------
 
 
@@ -332,7 +347,8 @@ class SimulatedIPhone:
             values={"DeviceName": self.name, "ProductType": self.product_type,
                     "MarketingName": self.model, "ProductVersion": self.ios_version,
                     "BuildVersion": "22B83", "SerialNumber": "F2LSIMULATED",
-                    "ModelNumber": "MLPF3", "RegionInfo": "B/A"},
+                    "ModelNumber": "MLPF3", "RegionInfo": "B/A",
+                    "InternationalMobileEquipmentIdentity": "356789104512345"},
             disk={"TotalDiskCapacity": 128 * 10**9,
                   "TotalDataAvailable": 128 * 10**9 - self.used_bytes - 12 * 10**9},
             battery={"BatteryCurrentCapacity": self.battery_level, "BatteryIsCharging": True,
@@ -353,6 +369,58 @@ class SimulatedIPhone:
             {"CFBundleIdentifier": "com.burbn.instagram", "CFBundleName": "Instagram",
              "CFBundleShortVersionString": "350.0"},
         ]
+
+    # Troubleshooting (crash reports are only copied, never cleared)
+    in_recovery: bool = False
+    trust_on_ask: bool = True  # Asking again makes it trust (the user taps Trust).
+    crash_files: dict[str, bytes] = field(default_factory=lambda: {
+        "Spotify-2026-11-28-101500.ips": b'{"app_name":"Spotify","bug_type":"309"}\n{}',
+        "Spotify-2026-11-29-090000.ips": b'{"app_name":"Spotify","bug_type":"309"}\n{}',
+        "panic-full-2026-11-30-071200.000.ips": (
+            b'{"bug_type":"210","os_version":"iPhone OS 18.1 (22B83)"}\n'
+            b'{"panicString":"panic(cpu 1 caller 0xfffffff0): userspace watchdog timeout: no '
+            b'successful checkins from thermalmonitord\\nMissing sensor(s): mic1 "}'),
+        "Retired/JetsamEvent-2026-11-27-220000.ips": b'{"bug_type":"298"}\n{}',
+    })
+
+    async def pair(self, udid: str) -> None:
+        if not self.connected:
+            raise ConnectionTerminatedError("Simulated: iPhone not connected")
+        if not self.trust_on_ask:
+            raise RuntimeError("Simulated: the user didn't answer")
+        self.status = IPhoneStatus.READY
+
+    async def crash_reports(self, udid: str, out: Path) -> int:
+        if not self.connected:
+            raise ConnectionTerminatedError("Simulated: iPhone not connected")
+        for name, data in self.crash_files.items():
+            target = out / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        return len(self.crash_files)
+
+    async def syslog(self, udid: str, seconds: float, out: Path) -> int:
+        if not self.connected:
+            raise ConnectionTerminatedError("Simulated: iPhone not connected")
+        lines = [f"Nov 30 10:00:{n:02d} iPhone SpringBoard[58] <Notice>: simulated line {n}"
+                 for n in range(int(max(1, min(seconds, 60))) * 3)]
+        out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return len(lines)
+
+    screenshots_available: bool = True  # False: no developer image / Developer Mode.
+
+    async def screenshot(self, udid: str) -> bytes:
+        if not self.connected:
+            raise ConnectionTerminatedError("Simulated: iPhone not connected")
+        if not self.screenshots_available:
+            raise RuntimeError("Simulated: com.apple.mobile.screenshotr isn't available")
+        return simulated_png(117, 253, (30, 90, 200))
+
+    def exit_recovery(self) -> bool:
+        if not self.in_recovery:
+            return False
+        self.in_recovery = False
+        return True
 
     def _setup_state(self) -> bool | None:
         return None if self.faults.setup_state_unreadable else self.setup_done
@@ -410,6 +478,21 @@ class IPhoneHub:
 
     async def browse(self, udid: str) -> list[dict]:
         return await self._phone(udid).browse(udid)
+
+    async def pair(self, udid: str) -> None:
+        await self._phone(udid).pair(udid)
+
+    async def crash_reports(self, udid: str, out: Path) -> int:
+        return await self._phone(udid).crash_reports(udid, out)
+
+    async def syslog(self, udid: str, seconds: float, out: Path) -> int:
+        return await self._phone(udid).syslog(udid, seconds, out)
+
+    def exit_recovery(self) -> bool:
+        return any(p.exit_recovery() for p in self.phones.values())
+
+    async def screenshot(self, udid: str) -> bytes:
+        return await self._phone(udid).screenshot(udid)
 
 
 NEW_IPHONE_UDID = "00008120-SIMULATEDNEW1"
