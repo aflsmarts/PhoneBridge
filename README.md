@@ -10,7 +10,7 @@ either phone.
 > Android to Android moves photos, files, music, recordings and phone contacts. iPhone to
 > iPhone backs up the old iPhone and guides Quick Start, or restores the backup onto a new
 > iPhone that isn't set up yet. There is a Windows installer. Version 2 (the phone toolkit)
-> comes next.
+> is under way: the Device info tab is in.
 
 ## Installing on Windows
 
@@ -193,6 +193,28 @@ The restore is the one time PhoneBridge writes to an iPhone, and it's fenced in:
 - PhoneBridge never erases a phone. If the new iPhone is already set up, it shows where to
   erase it yourself, or how to use iCloud instead.
 
+## Phone toolkit
+
+Click **Phone toolkit** in the sidebar to look after any phone plugged into the PC, one at
+a time. A move that's in progress carries on and is waiting when you click **Move to a new
+phone** again. Every tool is read-only unless it says otherwise and you confirm.
+
+### Device info
+
+Model, software version, storage and battery for an iPhone or an Android phone:
+
+- **iPhone:** name, model and model number, iOS and build, storage, battery charge and
+  charging state, plus battery health (full-charge capacity compared with new), cycle count
+  and temperature from the diagnostics service over USB. Health and cycles are estimates
+  and can differ slightly from Settings > Battery.
+- **Android:** model, Android version and build, storage, and `dumpsys battery` (charge,
+  charging state, temperature, Android's own health rating). Cycle count and health in
+  percent only show where the phone reports them, often Android 14 and newer; otherwise the
+  tab says "Not available on this phone" rather than guessing.
+- Serial numbers are hidden until you tick **Show serial number**.
+- Replaced or non-genuine parts can't be read reliably over USB from either phone. For an
+  iPhone, the tab points to Settings > General > About > Parts and Service History.
+
 ## Setting up a Windows PC to run it from source
 
 1. **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/windows/).
@@ -301,6 +323,8 @@ resuming) against simulated phones, in real-life situations:
   state can't be read, or that is really the old iPhone, and setup finished after the screen
   last looked
 - iPhone to iPhone with the cable pulled during the restore, then restored again
+- Toolkit device info for an iPhone, an Android 14 phone and an Android 10 phone without a
+  cycle count, checking that only read commands are sent and serial numbers stay hidden
 
 Each scenario also checks that no delete, move or uninstall command ever reached the phone.
 CI runs them on Windows and puts the report on the workflow run's summary page.
@@ -346,6 +370,9 @@ contacts and gallery apps. Before a release, test these on real devices:
   after choosing *From Mac or PC*), whether it pairs without a Trust prompt there, a real
   restore of an encrypted and an unencrypted backup on iOS 17 and 18, the wrong-password
   message, and pulling the cable mid-restore.
+- Device info: battery health and cycle count on iPhones from iOS 15 to 18 (compare with
+  Settings > Battery), and `dumpsys battery` / `/sys/class/power_supply` on Samsung,
+  Pixel and Xiaomi phones, including ones that report capacity in odd units.
 - The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
   and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and

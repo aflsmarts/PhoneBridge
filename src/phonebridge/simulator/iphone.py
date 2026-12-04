@@ -317,6 +317,30 @@ class SimulatedIPhone:
         self.name = info.device_name or self.name
         self.setup_done = True  # It restarts and finishes setup with the old phone's data.
 
+    # Device info (read-only)
+    battery_level: int = 64
+    battery_cycles: int = 538
+    battery_health_percent: int = 86
+
+    async def raw(self, udid: str):
+        from phonebridge.devices.iphone_info import IPhoneRaw
+
+        if not self.connected:
+            raise ConnectionTerminatedError("Simulated: iPhone not connected")
+        design = 3227
+        return IPhoneRaw(
+            values={"DeviceName": self.name, "ProductType": self.product_type,
+                    "MarketingName": self.model, "ProductVersion": self.ios_version,
+                    "BuildVersion": "22B83", "SerialNumber": "F2LSIMULATED",
+                    "ModelNumber": "MLPF3", "RegionInfo": "B/A"},
+            disk={"TotalDiskCapacity": 128 * 10**9,
+                  "TotalDataAvailable": 128 * 10**9 - self.used_bytes - 12 * 10**9},
+            battery={"BatteryCurrentCapacity": self.battery_level, "BatteryIsCharging": True,
+                     "ExternalConnected": True},
+            power={"CycleCount": self.battery_cycles, "DesignCapacity": design,
+                   "NominalChargeCapacity": design * self.battery_health_percent // 100,
+                   "Temperature": 2950, "Voltage": 3880, "IsCharging": True})
+
     def _setup_state(self) -> bool | None:
         return None if self.faults.setup_state_unreadable else self.setup_done
 
@@ -367,6 +391,9 @@ class IPhoneHub:
     async def restore(self, udid: str, backup_folder: Path, source_udid: str,
                       password: str | None, progress) -> None:
         await self._phone(udid).restore(udid, backup_folder, source_udid, password, progress)
+
+    async def raw(self, udid: str):
+        return await self._phone(udid).raw(udid)
 
 
 NEW_IPHONE_UDID = "00008120-SIMULATEDNEW1"

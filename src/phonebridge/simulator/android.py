@@ -48,6 +48,9 @@ class SimulatedAndroid:
     media_scans: int = 0
     pulls: int = 0
     contacts: list[dict[str, str]] = field(default_factory=list)  # contacts provider rows
+    battery_level: int = 76
+    battery_charging: bool = True
+    battery_cycles: int | None = 412  # None: the phone doesn't report it.
 
     def __post_init__(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -186,6 +189,25 @@ class SimulatedAndroid:
             return RunResult(0, "Filesystem 1K-blocks Used Available Use% Mounted on\n"
                                 f"/dev/fuse {total} {self.used_bytes() // 1024} {free // 1024} "
                                 "10% /storage/emulated\n", "")
+        if program == "dumpsys" and words[1:2] == ["battery"]:
+            status = "2" if self.battery_charging else "3"
+            lines = ["Current Battery Service state:", "  AC powered: false",
+                     f"  USB powered: {'true' if self.battery_charging else 'false'}",
+                     "  Wireless powered: false", "  Max charging current: 500000",
+                     "  Max charging voltage: 5000000", f"  status: {status}", "  health: 2",
+                     "  present: true", f"  level: {self.battery_level}", "  scale: 100",
+                     "  voltage: 4012", "  temperature: 291", "  technology: Li-ion"]
+            if self.battery_cycles is not None and self.sdk >= 34:
+                lines.append(f"  Charge cycle count: {self.battery_cycles}")
+            return RunResult(0, "\n".join(lines) + "\n", "")
+        if program == "cat" and words[-1].startswith("/sys/class/power_supply/battery/"):
+            name = words[-1].rsplit("/", 1)[-1]
+            values = {"charge_full_design": "4410000", "charge_full": "3880000"}
+            if self.battery_cycles is not None:
+                values["cycle_count"] = str(self.battery_cycles)
+            if name in values:
+                return RunResult(0, values[name] + "\n", "")
+            return RunResult(1, "", f"cat: {words[-1]}: Permission denied")
         if program == "mkdir":
             self.local(words[-1]).mkdir(parents=True, exist_ok=True)
             return RunResult(0, "", "")
