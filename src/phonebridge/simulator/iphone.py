@@ -341,6 +341,19 @@ class SimulatedIPhone:
                    "NominalChargeCapacity": design * self.battery_health_percent // 100,
                    "Temperature": 2950, "Voltage": 3880, "IsCharging": True})
 
+    async def browse(self, udid: str) -> list[dict]:
+        if not self.connected:
+            raise ConnectionTerminatedError("Simulated: iPhone not connected")
+        return [
+            {"CFBundleIdentifier": "net.whatsapp.WhatsApp", "CFBundleDisplayName": "WhatsApp",
+             "CFBundleShortVersionString": "24.20.79", "StaticDiskUsage": 210_000_000,
+             "DynamicDiskUsage": 1_400_000_000},
+            {"CFBundleIdentifier": "org.videolan.vlc-ios", "CFBundleDisplayName": "VLC",
+             "CFBundleShortVersionString": "3.6.4", "StaticDiskUsage": 90_000_000},
+            {"CFBundleIdentifier": "com.burbn.instagram", "CFBundleName": "Instagram",
+             "CFBundleShortVersionString": "350.0"},
+        ]
+
     def _setup_state(self) -> bool | None:
         return None if self.faults.setup_state_unreadable else self.setup_done
 
@@ -394,6 +407,9 @@ class IPhoneHub:
 
     async def raw(self, udid: str):
         return await self._phone(udid).raw(udid)
+
+    async def browse(self, udid: str) -> list[dict]:
+        return await self._phone(udid).browse(udid)
 
 
 NEW_IPHONE_UDID = "00008120-SIMULATEDNEW1"

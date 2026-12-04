@@ -10,7 +10,7 @@ either phone.
 > Android to Android moves photos, files, music, recordings and phone contacts. iPhone to
 > iPhone backs up the old iPhone and guides Quick Start, or restores the backup onto a new
 > iPhone that isn't set up yet. There is a Windows installer. Version 2 (the phone toolkit)
-> is under way: the Device info and Files on iPhone tabs are in.
+> is under way: Device info, Files on iPhone, Files on Android and Apps are in.
 
 ## Installing on Windows
 
@@ -231,6 +231,19 @@ VLC, Documents by Readdle or Word).
 - Photos can't be added to the Photos library from a PC this way. The tab explains the
   options: Apple Devices photo sync, iCloud Photos, or saving from an app.
 
+### Files on Android
+
+Browse the phone's shared storage (photos, downloads, music and so on), copy files to the
+PC, or add files from it. Adding uses the same engine as a phone move: a taken name gets a
+new one, every file is checked after copying, and a pulled cable resumes without copying
+anything twice. Copying to the PC keeps the files' dates and never replaces a PC file. App
+data folders (`Android/data`) aren't reachable without root, and the app doesn't try.
+
+### Apps
+
+The apps installed on either phone, with version and (on iPhone) size, a search box and
+**Save list as CSV**. On Android you can include system apps. The list is read-only.
+
 ## Setting up a Windows PC to run it from source
 
 1. **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/windows/).
@@ -341,6 +354,8 @@ resuming) against simulated phones, in real-life situations:
 - iPhone to iPhone with the cable pulled during the restore, then restored again
 - Toolkit files to an iPhone app: a taken name, a cable pull half-way through a big file
   (resumed), files already there, and copying back to the PC
+- Toolkit Android files and apps: browsing, adding a folder of music with a taken name and
+  a cable pull, copying back, and the app list
 - Toolkit device info for an iPhone, an Android 14 phone and an Android 10 phone without a
   cycle count, checking that only read commands are sent and serial numbers stay hidden
 
@@ -394,6 +409,8 @@ contacts and gallery apps. Before a release, test these on real devices:
 - Files on iPhone: VLC, Documents and Word on iOS 17 and 18 (house_arrest `VendDocuments`),
   appending to a part file after a cable pull, and that the renamed file appears in the app
   and in the Files app's "On My iPhone".
+- Files on Android: browsing on Android 8 to 15 (`find -mindepth`, `stat -c %f`), and the
+  app list with and without `--show-versioncode`; iPhone app sizes on iOS 17 and 18.
 - The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
   and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and
