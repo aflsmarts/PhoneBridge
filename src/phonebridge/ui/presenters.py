@@ -95,6 +95,65 @@ def iphone_card(snapshot: DeviceSnapshot) -> CardModel:
     )
 
 
+def _iphone_card(phone: IPhoneInfo, *, new: bool = False) -> CardModel:
+    status, tone, trust = _IPHONE_STATUS[phone.status]
+    details = [("Model", phone.display_model), ("iOS", phone.ios_version or "Unknown"),
+               ("Trust", trust)]
+    if new and phone.status is IPhoneStatus.READY:
+        details.append(("Set up", {False: "Not yet (ready to receive)", True: "Already set up",
+                                   None: "Unknown"}[phone.setup_done]))
+    guidance = phone.guidance
+    if new and phone.setup_done is True:
+        guidance = messages.NEW_IPHONE_ALREADY_SET_UP
+    if phone.status is IPhoneStatus.ERROR:
+        guidance = Guidance(
+            "Couldn't read this iPhone",
+            "Something unexpected happened. Details are in the log file.",
+            ("Unplug the iPhone, unlock it, plug it back in and click \"Check again\".",),
+        )
+    return CardModel(
+        title=phone.name or phone.display_model,
+        status=status,
+        tone=tone,
+        details=details,
+        guidance=guidance,
+        guidance_tone=Tone.DANGER if tone is Tone.DANGER else Tone.WARNING,
+    )
+
+
+def iphone_pair_model(snapshot: DeviceSnapshot, old_udid: str | None) -> ScreenModel:
+    """iPhone to iPhone: the old iPhone on the left, the new one on the right."""
+    result = snapshot.iphone_result
+    if result.problem is not None:
+        card = iphone_card(snapshot)
+        return ScreenModel(card, card, False, "Apple's iPhone driver is needed first.")
+    phones = result.devices
+    if len(phones) > 2:
+        card = CardModel("Too many iPhones", "Too many", Tone.WARNING,
+                         guidance=messages.TOO_MANY_IPHONES)
+        return ScreenModel(card, card, False, "Leave only the old and the new iPhone plugged in.")
+    ready = snapshot.iphone_to_iphone_ready(old_udid)
+    pair = snapshot.iphone_pair(old_udid)
+    new_missing = CardModel("No new iPhone yet", "Not connected", Tone.NEUTRAL,
+                            guidance=messages.NEW_IPHONE_NOT_FOUND, guidance_tone=Tone.INFO)
+    if pair is None:
+        if not phones:
+            old = CardModel("No iPhone yet", "Not connected", Tone.NEUTRAL,
+                            guidance=messages.IPHONE_NOT_FOUND, guidance_tone=Tone.INFO)
+            return ScreenModel(old, new_missing, False, "Connect the old iPhone to continue.")
+        if phones[0].is_fresh:  # Only the new iPhone so far.
+            old = CardModel("No old iPhone yet", "Not connected", Tone.NEUTRAL,
+                            guidance=messages.IPHONE_NOT_FOUND, guidance_tone=Tone.INFO)
+            return ScreenModel(old, _iphone_card(phones[0], new=True), False,
+                               "Plug in the old iPhone too.")
+        footer = ("The old iPhone is ready. You can back it up now and plug in the new one "
+                  "later." if ready else "Almost there: the iPhone needs attention.")
+        return ScreenModel(_iphone_card(phones[0]), new_missing, ready, footer)
+    footer = ("Both iPhones are here. Check which one is the old iPhone; use Swap if needed."
+              if ready else "Almost there: the old iPhone needs attention.")
+    return ScreenModel(_iphone_card(pair[0]), _iphone_card(pair[1], new=True), ready, footer)
+
+
 def android_card(snapshot: DeviceSnapshot) -> CardModel:
     return _android_card(snapshot.android_problem, snapshot.android,
                          len(snapshot.android_result.devices) > 1)

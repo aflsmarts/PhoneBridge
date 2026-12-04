@@ -195,6 +195,11 @@ class IPhoneDetector:
                 except errs.passcode_required:
                     status = IPhoneStatus.LOCKED
             values = lockdown.all_values or {}
+            setup_done = None
+            if status is IPhoneStatus.READY and hasattr(lockdown, "get_value"):
+                from phonebridge.devices.iphone_restore import read_setup_done
+
+                setup_done = await read_setup_done(lockdown)
             info = IPhoneInfo(
                 udid=values.get("UniqueDeviceID") or serial,
                 status=status,
@@ -203,6 +208,7 @@ class IPhoneDetector:
                 model=lockdown.display_name,
                 product_type=values.get("ProductType"),
                 ios_version=values.get("ProductVersion"),
+                setup_done=setup_done,
             )
             _log_once(f"iPhone: {info.display_model}, iOS {info.ios_version}, status {status.value}")
             return info

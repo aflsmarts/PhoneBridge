@@ -15,6 +15,7 @@ from phonebridge.ui.screens.backup import BackupScreen
 from phonebridge.ui.screens.choose import ChooseScreen
 from phonebridge.ui.screens.connect import ConnectScreen
 from phonebridge.ui.screens.done import DoneScreen
+from phonebridge.ui.screens.iphone_move import IPhoneMoveScreen
 from phonebridge.ui.screens.review import ReviewScreen
 from phonebridge.ui.screens.transfer import TransferScreen
 from phonebridge.ui.widgets import StepSidebar
@@ -23,6 +24,7 @@ log = logging.getLogger(__name__)
 
 STEPS = ["Connect phones", "Back up iPhone", "What to move", "Review", "Transfer", "Done"]
 STEP_CONNECT, STEP_BACKUP, STEP_CHOOSE, STEP_REVIEW, STEP_TRANSFER, STEP_DONE = range(6)
+PAGE_IPHONE_MOVE = 6  # iPhone to iPhone's third step, shown as step 3 in the sidebar.
 
 
 class MainWindow(QMainWindow):
@@ -50,8 +52,10 @@ class MainWindow(QMainWindow):
         self.review_screen = ReviewScreen()
         self.transfer_screen = TransferScreen()
         self.done_screen = DoneScreen()
+        self.iphone_move_screen = IPhoneMoveScreen()
         for screen in (self.connect_screen, self.backup_screen, self.choose_screen,
-                       self.review_screen, self.transfer_screen, self.done_screen):
+                       self.review_screen, self.transfer_screen, self.done_screen,
+                       self.iphone_move_screen):
             self.stack.addWidget(screen)
         layout.addWidget(self.sidebar)
         layout.addWidget(self.stack, 1)
@@ -63,7 +67,7 @@ class MainWindow(QMainWindow):
 
     def go_to(self, step: int) -> None:
         self.stack.setCurrentIndex(step)
-        self.sidebar.set_current(step)
+        self.sidebar.set_current(STEP_CHOOSE if step == PAGE_IPHONE_MOVE else step)
 
     def on_close(self, callback: Callable[[], None]) -> None:
         self._on_close = callback

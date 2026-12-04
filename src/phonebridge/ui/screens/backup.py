@@ -150,6 +150,16 @@ class BackupScreen(Screen):
 
     # Rendering --------------------------------------------------------------------------
 
+    def set_for_new_iphone(self, new_iphone: bool) -> None:
+        """iPhone to iPhone: the backup is the safety copy that gets restored or kept."""
+        self.title_label.setText("Back up the old iPhone" if new_iphone else "Back up your iPhone")
+        self.subtitle_label.setText(
+            "PhoneBridge first makes a full backup of the old iPhone on this PC. It's a safety "
+            "copy while you move, and it can be restored onto the new iPhone. The old iPhone "
+            "isn't changed." if new_iphone else
+            "PhoneBridge first makes a private backup of your iPhone on this PC, then reads "
+            "your photos, contacts and more from it. Your iPhone isn't changed.")
+
     def set_stage(self, stage: BackupStage) -> None:
         self.stage = stage
         busy = stage in (BackupStage.PREPARING, BackupStage.RUNNING, BackupStage.OPENING)

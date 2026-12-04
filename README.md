@@ -5,10 +5,12 @@ an Android phone, with both phones plugged into a Windows PC. PhoneBridge only *
 from the old phone and only **adds** files to the new one. It never deletes anything on
 either phone.
 
-> **Status:** Phase 6. iPhone to Android moves every category: photos and videos, contacts,
+> **Status:** Phase 7. iPhone to Android moves every category: photos and videos, contacts,
 > calendar, texts and iMessages, WhatsApp, voice memos, notes and Files-app documents.
-> Android to Android moves photos, files, music, recordings and phone contacts. There is a
-> Windows installer. Phase 7 (iPhone to iPhone) comes next.
+> Android to Android moves photos, files, music, recordings and phone contacts. iPhone to
+> iPhone backs up the old iPhone and guides Quick Start, or restores the backup onto a new
+> iPhone that isn't set up yet. There is a Windows installer. Version 2 (the phone toolkit)
+> comes next.
 
 ## Installing on Windows
 
@@ -160,6 +162,37 @@ them: **Copy apps & data** when setting up a Pixel, **Smart Switch** on Samsung,
 WhatsApp's own **Transfer chats**, and Google sync for contacts, calendar and photos backed
 up to Google Photos.
 
+## iPhone to iPhone
+
+Pick **iPhone to iPhone** on the Connect screen and plug in the old iPhone (the new one can
+come later). An iPhone still on its setup screens is guessed to be the new one; **Swap old
+and new iPhone** fixes a wrong guess.
+
+1. **Back up the old iPhone** to this PC, exactly as for the Android routes. It's a safety
+   copy while you move.
+2. **Set up the new iPhone**, one of two ways:
+   - **Quick Start (recommended):** Apple's own phone-to-phone move. It's the only way that
+     carries everything (app data, Health, Wallet, settings), so PhoneBridge shows the steps
+     and doesn't try to imitate it.
+   - **Restore from this PC's backup:** for when Quick Start can't work, such as a broken
+     Wi-Fi or Bluetooth on the old iPhone. On the new iPhone, choose *From Mac or PC* in
+     setup, then click **Restore to new iPhone**.
+
+The restore is the one time PhoneBridge writes to an iPhone, and it's fenced in:
+
+- It only restores onto an iPhone that is **still on its setup screens**, so nothing on it is
+  replaced. This is asked of the phone itself right before writing. If the phone can't say,
+  PhoneBridge refuses rather than guessing.
+- It never restores onto the iPhone the backup came from.
+- The new iPhone needs the same or a newer iOS than the backup; otherwise the app explains
+  how to update it in setup.
+- You confirm first. Nothing that isn't in the backup is removed, and the PC backup isn't
+  changed. An encrypted backup's password goes straight to the phone and is never kept.
+- If the cable comes out, the new iPhone goes back to its setup screens and you can restore
+  again.
+- PhoneBridge never erases a phone. If the new iPhone is already set up, it shows where to
+  erase it yourself, or how to use iCloud instead.
+
 ## Setting up a Windows PC to run it from source
 
 1. **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/windows/).
@@ -199,6 +232,7 @@ guard. Everything stays in a temporary folder. To try the problem cases:
 | `--sim-android 28` | An Android 9 phone, so HEIC conversion is on by default. |
 | `--sim-cable-pull 3` | The Android cable comes out after 3 files. **Resume** plugs it back in. |
 | `--sim-low-storage` | An Android phone that's almost full. |
+| `--sim-new-iphone` | A second, brand-new iPhone 16 still on its setup screens, for the iPhone to iPhone route. |
 | `--sim-old-android` | A second, older Android phone (a Galaxy S10 with photos, music, recordings and contacts) for the Android to Android route. |
 
 ### Where backups go
@@ -261,6 +295,12 @@ resuming) against simulated phones, in real-life situations:
   left untouched
 - Android to Android with the old phone unplugged, then resumed
 - Android to Android on a phone that won't let a PC read its contacts
+- iPhone to iPhone: an encrypted backup restored onto a new iPhone, with the old iPhone and
+  the PC backup unchanged and no password in the log
+- iPhone to iPhone, refused: a new iPhone that's already set up, on an older iOS, whose
+  state can't be read, or that is really the old iPhone, and setup finished after the screen
+  last looked
+- iPhone to iPhone with the cable pulled during the restore, then restored again
 
 Each scenario also checks that no delete, move or uninstall command ever reached the phone.
 CI runs them on Windows and puts the report on the workflow run's summary page.
@@ -302,6 +342,10 @@ contacts and gallery apps. Before a release, test these on real devices:
 - Android to Android: listing and pulling from Samsung, Pixel, Xiaomi and an Android 5–7
   phone (older `find` and `stat` builds), the contacts query on each maker's contacts app
   (some block it), and dates kept on the new phone after a media scan.
+- iPhone to iPhone: reading `SetupDone` from a new iPhone on its setup screens (before and
+  after choosing *From Mac or PC*), whether it pairs without a Trust prompt there, a real
+  restore of an encrypted and an unencrypted backup on iOS 17 and 18, the wrong-password
+  message, and pulling the cable mid-restore.
 - The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
   and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and

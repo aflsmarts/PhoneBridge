@@ -8,7 +8,12 @@ from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QProgressBar, Q
 from phonebridge.domain.routes import Route
 from phonebridge.services.device_monitor import DeviceSnapshot
 from phonebridge.ui import theme
-from phonebridge.ui.presenters import CardModel, android_pair_model, screen_model
+from phonebridge.ui.presenters import (
+    CardModel,
+    android_pair_model,
+    iphone_pair_model,
+    screen_model,
+)
 from phonebridge.ui.screens.base import Screen
 from phonebridge.ui.widgets import DeviceCard, styled
 
@@ -32,6 +37,7 @@ class ConnectScreen(Screen):
         self.snapshot: DeviceSnapshot | None = None
         self.route = Route.IPHONE_TO_ANDROID
         self.old_serial: str | None = None  # Android to Android: the phone picked as old.
+        self.old_udid: str | None = None  # iPhone to iPhone: the iPhone picked as old.
 
         routes = QHBoxLayout()
         routes.setSpacing(theme.SPACE_2)
@@ -62,6 +68,8 @@ class ConnectScreen(Screen):
         self.old_android_card.setVisible(False)
         self.android_card = DeviceCard("android", "Moving to")
         self.android_card.action_clicked.connect(self.download_adb)
+        self.new_iphone_card = DeviceCard("iphone", "Moving to")
+        self.new_iphone_card.setVisible(False)
         arrow = QLabel("\u2192")
         arrow.setAccessibleName("to")
         styled(arrow, "h1")
@@ -70,6 +78,7 @@ class ConnectScreen(Screen):
         cards.addWidget(self.old_android_card, 1)
         cards.addWidget(arrow)
         cards.addWidget(self.android_card, 1)
+        cards.addWidget(self.new_iphone_card, 1)
         self.body.addLayout(cards)
 
         self.swap_button = QPushButton("Swap old and new phone")
@@ -97,21 +106,46 @@ class ConnectScreen(Screen):
         self.route = route
         self.route_buttons[route].setChecked(True)
         android = route is Route.ANDROID_TO_ANDROID
+        iphones = route is Route.IPHONE_TO_IPHONE
         self.iphone_card.setVisible(not android)
         self.old_android_card.setVisible(android)
+        self.android_card.setVisible(not iphones)
+        self.new_iphone_card.setVisible(iphones)
+        self.swap_button.setText("Swap old and new iPhone" if iphones else "Swap old and new phone")
         self.subtitle_label.setText(
             "Plug both Android phones into this PC with USB cables. PhoneBridge only reads "
             "from the old phone and only adds files to the new one. Nothing is deleted."
-            if android else self._iphone_subtitle)
+            if android else
+            "Plug both iPhones into this PC with USB cables. PhoneBridge backs up the old "
+            "iPhone to this PC first, then helps you move everything to the new one."
+            if iphones else self._iphone_subtitle)
         self.route_changed.emit(route)
         if self.snapshot is not None:
             self.render(self.snapshot)
 
     def swap(self) -> None:
-        pair = self.snapshot.android_pair(self.old_serial) if self.snapshot else None
-        if pair is not None:
-            self.old_serial = pair[1].serial
-            self.render(self.snapshot)
+        if self.snapshot is None:
+            return
+        if self.route is Route.IPHONE_TO_IPHONE:
+            pair = self.snapshot.iphone_pair(self.old_udid)
+            if pair is not None:
+                self.old_udid = pair[1].udid
+        else:
+            pair = self.snapshot.android_pair(self.old_serial)
+            if pair is not None:
+                self.old_serial = pair[1].serial
+        self.render(self.snapshot)
+
+    def iphone_pair(self):
+        """(old, new) iPhones as currently shown, or None."""
+        return self.snapshot.iphone_pair(self.old_udid) if self.snapshot else None
+
+    def old_iphone(self):
+        """iPhone to iPhone: the iPhone to back up (the new one may not be plugged in yet)."""
+        if self.snapshot is None:
+            return None
+        pair = self.iphone_pair()
+        return pair[0] if pair else self.snapshot.iphone
 
     def android_pair(self):
         """(old, new) Android phones as currently shown, or None."""
@@ -124,11 +158,17 @@ class ConnectScreen(Screen):
             self._render_card(self.old_android_card, model.iphone)
             pair = snapshot.android_pair(self.old_serial)
             self.swap_button.setVisible(pair is not None)
+            self._render_card(self.android_card, model.android)
+        elif self.route is Route.IPHONE_TO_IPHONE:
+            model = iphone_pair_model(snapshot, self.old_udid)
+            self._render_card(self.iphone_card, model.iphone)
+            self._render_card(self.new_iphone_card, model.android)
+            self.swap_button.setVisible(snapshot.iphone_pair(self.old_udid) is not None)
         else:
             model = screen_model(snapshot)
             self._render_card(self.iphone_card, model.iphone)
             self.swap_button.setVisible(False)
-        self._render_card(self.android_card, model.android)
+            self._render_card(self.android_card, model.android)
         self.continue_button.setEnabled(model.can_continue)
         self.footer_text.setText(model.footer)
 

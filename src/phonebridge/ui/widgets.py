@@ -310,6 +310,11 @@ class StepSidebar(QFrame):
         step = self._labels[index]
         step.setText(f"{step.text().split('   ', 1)[0]}   {name}")
 
+    def set_step_count(self, count: int) -> None:
+        """Show only the first ``count`` steps (iPhone to iPhone has fewer)."""
+        for i, step in enumerate(self._labels):
+            step.setVisible(i < count)
+
     def set_current(self, index: int) -> None:
         for i, step in enumerate(self._labels):
             state = "done" if i < index else "active" if i == index else "todo"

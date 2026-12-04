@@ -841,6 +841,132 @@ def scenario_android_contacts_locked(root: Path) -> ScenarioResult:
     return r
 
 
+# --- iPhone to iPhone --------------------------------------------------------------------
+
+
+class TwoIPhones:
+    """A PC with the old iPhone and a new iPhone still on its setup screens."""
+
+    def __init__(self, root: Path, encrypted: bool = False, **new_kwargs):
+        from phonebridge.services.restore_service import RestoreService
+        from phonebridge.simulator.iphone import IPhoneHub, make_new_iphone
+
+        self.old = SimulatedIPhone(encrypted=encrypted)
+        self.new = make_new_iphone(**new_kwargs)
+        self.hub = IPhoneHub(self.old, self.new)
+        self.backups = BackupService(self.hub, root / "work", disk_free=lambda _p: 500 * 10**9)
+        self.restores = RestoreService(self.hub)
+        self.monitor = DeviceMonitor(self.hub, AndroidDetector(lambda: None))
+
+    def backup(self):
+        plan = asyncio.run(self.backups.plan(self.old.udid))
+        return asyncio.run(self.backups.run(plan, lambda _p: None))
+
+    def restore(self, info, password=None):
+        return asyncio.run(self.restores.run(info, self.new.info(), password, lambda _p: None,
+                                             user_confirmed=True))
+
+
+def _folder_hash(folder: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(folder).as_posix().encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+def scenario_iphone_to_iphone(root: Path) -> ScenarioResult:
+    r = ScenarioResult("iPhone to iPhone", "An iPhone 13 (encrypted backups) moves to a new "
+                       "iPhone 16 that's still on its setup screens, through this PC.")
+    rig = TwoIPhones(root, encrypted=True)
+    pair = rig.monitor.poll().iphone_pair()
+    r.check("Both iPhones found, the one on its setup screens guessed as the new one",
+            pair is not None and pair[0].udid == rig.old.udid and pair[1].udid == rig.new.udid)
+    capture = _LogCapture()
+    logger = logging.getLogger("phonebridge")
+    logger.addHandler(capture)
+    previous_level = logger.level
+    logger.setLevel(logging.DEBUG)
+    try:
+        info = rig.backup()
+        before = _folder_hash(info.folder)
+        try:
+            rig.restore(info, SIM_PASSWORD)
+            r.check("Backup restored onto the new iPhone",
+                    [x["source"] for x in rig.new.restored_from] == [rig.old.udid])
+        except PhoneBridgeError as exc:
+            r.check("Backup restored onto the new iPhone", False, exc.guidance.title)
+    finally:
+        logger.removeHandler(capture)
+        logger.setLevel(previous_level)
+    r.check("Nothing was written to the old iPhone", rig.old.writes == 0)
+    r.check("The backup on the PC is unchanged", _folder_hash(info.folder) == before)
+    r.check("The backup password never reaches the log",
+            not any(SIM_PASSWORD in line for line in capture.lines))
+    try:
+        rig.restore(info, SIM_PASSWORD)
+        r.check("A second restore is refused now that the new iPhone is set up", False)
+    except PhoneBridgeError as exc:
+        r.check("A second restore is refused now that the new iPhone is set up",
+                exc.guidance is guidance.NEW_IPHONE_ALREADY_SET_UP and rig.new.writes == 1)
+    return r
+
+
+def scenario_iphone_restore_refused(root: Path) -> ScenarioResult:
+    r = ScenarioResult("iPhone to iPhone, restore refused", "The new iPhone is already set up, "
+                       "on an older iOS, or is really the old iPhone; or its state can't be "
+                       "read. PhoneBridge must not write in any of these cases.")
+
+    def refused(rig: TwoIPhones, target, expected) -> bool:
+        info = rig.backup()
+        try:
+            asyncio.run(rig.restores.run(info, target, None, lambda _p: None, user_confirmed=True))
+        except PhoneBridgeError as exc:
+            return exc.guidance is expected and rig.new.writes == 0 and rig.old.writes == 0
+        return False
+
+    rig = TwoIPhones(root / "a", setup_done=True)
+    r.check("Already set up: refused, with steps to check or erase it themselves",
+            refused(rig, rig.new.info(), guidance.NEW_IPHONE_ALREADY_SET_UP))
+    rig = TwoIPhones(root / "b", ios_version="17.5")
+    r.check("Older iOS than the backup: refused, with update steps",
+            refused(rig, rig.new.info(), guidance.NEW_IPHONE_TOO_OLD))
+    rig = TwoIPhones(root / "c")
+    old = rig.old.info()
+    r.check("Never onto the iPhone the backup came from",
+            refused(rig, old, guidance.RESTORE_ONTO_OLD_IPHONE))
+    rig = TwoIPhones(root / "d")
+    rig.new.faults.setup_state_unreadable = True
+    r.check("Setup state can't be read: refused rather than guessed",
+            refused(rig, rig.new.info(), guidance.NEW_IPHONE_SETUP_UNKNOWN))
+    rig = TwoIPhones(root / "e")
+    seen = rig.new.info()
+    rig.new.setup_done = True  # The user finished setup after the screen last looked.
+    r.check("The phone's own answer is checked right before writing",
+            refused(rig, seen, guidance.NEW_IPHONE_ALREADY_SET_UP))
+    return r
+
+
+def scenario_iphone_restore_cable_pull(root: Path) -> ScenarioResult:
+    r = ScenarioResult("iPhone to iPhone, cable pulled during the restore", "The new iPhone's "
+                       "cable comes out at 40%; the user plugs it back in and restores again.")
+    from phonebridge.services.restore_service import RestoreInterrupted
+
+    rig = TwoIPhones(root)
+    rig.new.faults.restore_disconnect_at_percent = 40
+    info = rig.backup()
+    try:
+        rig.restore(info)
+        r.check("Disconnect reported", False, "no error raised")
+    except RestoreInterrupted as exc:
+        r.check("Disconnect reported with steps to restore again",
+                exc.guidance is guidance.RESTORE_INTERRUPTED)
+    r.check("The new iPhone is still on its setup screens", rig.new.info().is_fresh)
+    rig.restore(info)
+    r.check("Restoring again finishes", len(rig.new.restored_from) == 1)
+    r.check("Nothing was written to the old iPhone", rig.old.writes == 0)
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -861,6 +987,9 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_android_to_android,
     scenario_android_to_android_unplugged,
     scenario_android_contacts_locked,
+    scenario_iphone_to_iphone,
+    scenario_iphone_restore_refused,
+    scenario_iphone_restore_cable_pull,
 ]
 
 

@@ -208,7 +208,8 @@ def _mbfile(size: int, mtime: datetime) -> bytes:
 
 
 def write_backup(folder: Path, files: list[SampleFile], encrypted: bool,
-                 device_name: str = "Sam's iPhone") -> None:
+                 device_name: str = "Sam's iPhone", udid: str = "", ios_version: str = "18.1",
+                 product_type: str = "iPhone14,5") -> None:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "Manifest.db").unlink(missing_ok=True)
     db = sqlite3.connect(folder / "Manifest.db")
@@ -226,8 +227,8 @@ def write_backup(folder: Path, files: list[SampleFile], encrypted: bool,
     with (folder / "Manifest.plist").open("wb") as handle:
         plistlib.dump({"IsEncrypted": encrypted, "Version": "10.0"}, handle)
     with (folder / "Info.plist").open("wb") as handle:
-        plistlib.dump({"Device Name": device_name, "Product Type": "iPhone14,5",
-                       "Product Version": "18.1", "Unique Identifier": SIM_UDID,
+        plistlib.dump({"Device Name": device_name, "Product Type": product_type,
+                       "Product Version": ios_version, "Unique Identifier": udid or SIM_UDID,
                        "Last Backup Date": datetime.now()}, handle)
 
 
@@ -247,10 +248,14 @@ def cached_library() -> list[SampleFile]:
 @dataclass
 class IPhoneFaults:
     disconnect_at_percent: float | None = None
+    restore_disconnect_at_percent: float | None = None
+    setup_state_unreadable: bool = False
 
 
 @dataclass
 class SimulatedIPhone:
+    """One iPhone. ``setup_done=False`` makes it a new iPhone still on its setup screens."""
+
     encrypted: bool = False
     used_bytes: int = 3 * 10**9
     faults: IPhoneFaults = field(default_factory=IPhoneFaults)
@@ -258,6 +263,14 @@ class SimulatedIPhone:
     status: IPhoneStatus = IPhoneStatus.READY
     connected: bool = True
     driver_installed: bool = True
+    udid: str = SIM_UDID
+    name: str = "Sam's iPhone"
+    model: str = "iPhone 13"
+    product_type: str = "iPhone14,5"
+    ios_version: str = "18.1"
+    setup_done: bool | None = True
+    restored_from: list[dict] = field(default_factory=list)  # What was restored onto it.
+    writes: int = 0  # Anything that changed this phone (only a restore does).
 
     # IPhoneBackupBackend
     async def facts(self, udid: str) -> DeviceBackupFacts:
@@ -274,17 +287,98 @@ class SimulatedIPhone:
                 self.faults.disconnect_at_percent = None  # The user plugs it back in.
                 raise ConnectionTerminatedError("Simulated cable pull")
             progress(float(pct))
-        write_backup(folder, cached_library(), self.encrypted)
+        write_backup(folder, cached_library(), self.encrypted, self.name, self.udid,
+                     self.ios_version, self.product_type)
+
+    # IPhoneRestoreBackend
+    async def state(self, udid: str):
+        from phonebridge.services.restore_service import NewIPhoneState
+
+        if not self.connected:
+            raise ConnectionTerminatedError("Simulated: iPhone not connected")
+        return NewIPhoneState(self._setup_state(), self.ios_version)
+
+    async def restore(self, udid: str, backup_folder: Path, source_udid: str,
+                      password: str | None, progress) -> None:
+        if not self.connected:
+            raise ConnectionTerminatedError("Simulated: iPhone not connected")
+        info = read_backup_info(backup_folder)
+        if info.encrypted and password != SIM_PASSWORD:
+            raise RuntimeError("Simulated: the backup password is incorrect")
+        for pct in range(0, 101, 10):
+            limit = self.faults.restore_disconnect_at_percent
+            if limit is not None and pct >= limit:
+                self.faults.restore_disconnect_at_percent = None
+                raise ConnectionTerminatedError("Simulated cable pull during restore")
+            progress(float(pct))
+        self.writes += 1
+        self.restored_from.append({"source": source_udid, "name": info.device_name,
+                                   "folder": str(backup_folder)})
+        self.name = info.device_name or self.name
+        self.setup_done = True  # It restarts and finishes setup with the old phone's data.
+
+    def _setup_state(self) -> bool | None:
+        return None if self.faults.setup_state_unreadable else self.setup_done
 
     # Detector
+    def info(self) -> IPhoneInfo:
+        ready = self.status is IPhoneStatus.READY
+        return IPhoneInfo(
+            self.udid, self.status, name=self.name if ready and self.setup_done else None,
+            model=self.model, product_type=self.product_type, ios_version=self.ios_version,
+            setup_done=self._setup_state() if ready else None)
+
     def detect(self) -> DetectionResult:
         if not self.driver_installed:
             return DetectionResult(problem=guidance.APPLE_DRIVER_MISSING)
         if not self.connected:
             return DetectionResult()
-        return DetectionResult((IPhoneInfo(
-            SIM_UDID, self.status, name="Sam's iPhone" if self.status is IPhoneStatus.READY else None,
-            model="iPhone 13", product_type="iPhone14,5", ios_version="18.1"),))
+        return DetectionResult((self.info(),))
+
+
+class IPhoneHub:
+    """Several simulated iPhones on one PC: a detector plus backup and restore backends
+    that send each call to the iPhone with that UDID."""
+
+    def __init__(self, *phones: SimulatedIPhone):
+        self.phones = {p.udid: p for p in phones}
+        self.driver_installed = True
+
+    def _phone(self, udid: str) -> SimulatedIPhone:
+        phone = self.phones.get(udid)
+        if phone is None or not phone.connected:
+            raise ConnectionTerminatedError(f"Simulated: no iPhone {udid}")
+        return phone
+
+    def detect(self) -> DetectionResult:
+        if not self.driver_installed:
+            return DetectionResult(problem=guidance.APPLE_DRIVER_MISSING)
+        return DetectionResult(tuple(p.info() for p in self.phones.values() if p.connected))
+
+    async def facts(self, udid: str) -> DeviceBackupFacts:
+        return await self._phone(udid).facts(udid)
+
+    async def backup(self, udid: str, directory: Path, full: bool, progress) -> None:
+        await self._phone(udid).backup(udid, directory, full, progress)
+
+    async def state(self, udid: str):
+        return await self._phone(udid).state(udid)
+
+    async def restore(self, udid: str, backup_folder: Path, source_udid: str,
+                      password: str | None, progress) -> None:
+        await self._phone(udid).restore(udid, backup_folder, source_udid, password, progress)
+
+
+NEW_IPHONE_UDID = "00008120-SIMULATEDNEW1"
+
+
+def make_new_iphone(**kwargs) -> SimulatedIPhone:
+    """A brand-new iPhone 16 waiting on its setup screens."""
+    values = {"udid": NEW_IPHONE_UDID, "name": "iPhone", "model": "iPhone 16",
+              "product_type": "iPhone17,3", "ios_version": "18.2", "setup_done": False,
+              "used_bytes": 10**9}
+    values.update(kwargs)
+    return SimulatedIPhone(**values)
 
 
 def simulated_open(folder: Path, password: str | None):
