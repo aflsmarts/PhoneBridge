@@ -425,12 +425,17 @@ def main(argv: list[str] | None = None) -> int:
         return Path(chosen) if chosen else None
 
     cleanup_flow = PcCleanupFlow(cleanup_panel, choose_folder, choose_vcf, confirm)
+    from phonebridge.services.android_advanced import AndroidAdvanced
+    from phonebridge.transfer.media import ffmpeg_path
+
+    advanced = AndroidAdvanced(adb_provider, ffmpeg=ffmpeg_path)
     doctor_flow = DoctorFlow(
         doctor_panel,
         ConnectionDoctor(adb_provider, diagnostics_backend,
                          lambda url: QDesktopServices.openUrl(QUrl(url))),
         recovery, adb_available=lambda: adb_provider() is not None,
-        check_again=poller.poll_now, confirm=confirm)
+        check_again=poller.poll_now, confirm=confirm,
+        fastboot_restart=advanced.fastboot_restart)
     poller.snapshot.connect(doctor_flow.show_snapshot)
     from phonebridge.services.charging import ChargingService
     from phonebridge.services.hardware_checks import HardwareChecks
@@ -452,8 +457,27 @@ def main(argv: list[str] | None = None) -> int:
         ChargingService(adb_provider, info_backend), HardwareChecks(adb_provider),
         DeviceInfoService(info_backend, adb_provider), HealthHistory(history_dir), confirm,
         choose_folder=choose_folder, choose_save=choose_save)
+    from phonebridge.services.network_info import NetworkInfo
+    from phonebridge.services.security_audit import SecurityAudit
+    from phonebridge.ui.toolkit.security import (
+        AndroidExtrasFlow,
+        AndroidExtrasPanel,
+        SecurityFlow,
+        SecurityPanel,
+    )
+
+    security_panel = SecurityPanel()
+    toolkit.add_tool(security_panel, "Security and network")
+    security_flow = SecurityFlow(security_panel, SecurityAudit(adb_provider, info_backend),
+                                 NetworkInfo(adb_provider, info_backend))
+    extras_panel = AndroidExtrasPanel()
+    toolkit.add_tool(extras_panel, "Android extras", kinds=("android",))
+    extras_folder = (demo.root / "extras") if demo else Path.home() / "Documents" / \
+        "PhoneBridge logs"
+    extras_flow = AndroidExtrasFlow(extras_panel, advanced, extras_folder, confirm,
+                                    open_path=open_path)
     tools = (info_flow, files_flow, android_files_flow, apps_flow, backups_flow, bloat_flow,
-             trouble_flow, screen_flow, diag_flow)
+             trouble_flow, screen_flow, diag_flow, security_flow, extras_flow)
     for tool in tools[2:]:
         toolkit.phone_changed.connect(tool.show_phone)
         toolkit.refresh_clicked.connect(tool.refresh)
@@ -464,7 +488,8 @@ def main(argv: list[str] | None = None) -> int:
     def can_close() -> bool:
         if (files_flow.busy or android_files_flow.busy or backups_flow.busy
                 or bloat_flow.busy or trouble_flow.busy or doctor_flow.busy
-                or cleanup_flow.busy or diag_flow.busy) and not confirm(
+                or cleanup_flow.busy or diag_flow.busy or security_flow.busy
+                or extras_flow.busy) and not confirm(
                 "Stop copying files and quit?",
                 "Files already copied are safe. An unfinished file carries on next time."):
             return False
@@ -485,6 +510,7 @@ def main(argv: list[str] | None = None) -> int:
         move_flow.close()
         for tool in (*tools, doctor_flow, cleanup_flow):
             tool.wait()
+        extras_flow.close()
         mirror.stop_all()
         backups_flow.close_backup()
         backup_flow.close()
