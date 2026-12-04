@@ -63,32 +63,63 @@ _FORBIDDEN_COMMANDS = {
     "chmod", "chown", "setprop", "su",
 }
 _FORBIDDEN_PM = {"uninstall", "clear", "disable", "disable-user", "hide", "reset-permissions"}
-_SHELL_SEPARATORS = re.compile(r"(?:&&|\|\||;|\||`|\$\()")
+_OPERATOR_CHARS = ";&|()<>`"
+
+
+def _split_commands(command: str) -> list[list[str]]:
+    """Split a shell line into simple commands, respecting quotes.
+
+    Quoted text (e.g. ``stat -c '%s|%n'``) stays one word; unquoted operators
+    (``;``, ``&&``, ``|``, ``$(``, backticks, redirection) separate commands.
+    """
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=_OPERATOR_CHARS)
+    lexer.whitespace_split = True
+    commands: list[list[str]] = [[]]
+    try:
+        tokens = list(lexer)
+    except ValueError as exc:
+        raise UnsafeCommandError(f"Could not parse shell command {command!r}") from exc
+    for token in tokens:
+        if token and all(ch in _OPERATOR_CHARS for ch in token):
+            if "<" in token or ">" in token:
+                raise UnsafeCommandError(f"Redirection is not allowed: {command!r}")
+            commands.append([])
+        else:
+            if token.endswith("$") and token != "$":
+                token = token[:-1]  # "$(" splits as "...$" + "("
+            if token == "$":
+                continue
+            commands[-1].append(token)
+    return [c for c in commands if c]
 
 
 def check_shell_command_is_safe(command: str) -> None:
     """Raise :class:`UnsafeCommandError` if ``command`` could delete or modify phone data.
 
-    This is a safety net against programming mistakes, not a sandbox. It looks at every
-    command in a chained or piped shell line, and also rejects output redirection, which
-    could overwrite a file.
+    This is a safety net against programming mistakes, not a sandbox. It checks every
+    command in a chained, piped or substituted shell line and rejects redirection,
+    which could overwrite a file.
     """
-    if ">" in command:
-        raise UnsafeCommandError(f"Output redirection is not allowed: {command!r}")
-    for segment in _SHELL_SEPARATORS.split(command):
-        try:
-            words = shlex.split(segment)
-        except ValueError as exc:
-            raise UnsafeCommandError(f"Could not parse shell command {command!r}") from exc
-        if not words:
-            continue
+    for words in _split_commands(command):
         program = words[0].rsplit("/", 1)[-1]
         if program in _FORBIDDEN_COMMANDS:
             raise UnsafeCommandError(f"Refusing to run {program!r} on the phone")
         if program in {"pm", "cmd"} and any(w in _FORBIDDEN_PM for w in words[1:3]):
             raise UnsafeCommandError(f"Refusing to run package command: {command!r}")
-        if program == "content" and len(words) > 1 and words[1] in {"delete", "update"}:
+        if program == "content" and len(words) > 1 and words[1] in {"delete", "update", "insert"}:
             raise UnsafeCommandError(f"Refusing to change content providers: {command!r}")
+        if program == "find" and any(w in {"-delete", "-exec", "-execdir", "-ok"} for w in words):
+            if "-delete" in words or not _find_exec_is_stat(words):
+                raise UnsafeCommandError(f"Refusing find with actions: {command!r}")
+
+
+def _find_exec_is_stat(words: list[str]) -> bool:
+    """``find ... -exec stat ...`` is the one read-only action we use."""
+    for i, word in enumerate(words):
+        if word in {"-exec", "-execdir", "-ok"}:
+            if i + 1 >= len(words) or words[i + 1] not in {"stat", "ls"}:
+                return False
+    return True
 
 
 @dataclass(frozen=True)

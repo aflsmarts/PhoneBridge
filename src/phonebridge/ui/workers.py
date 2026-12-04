@@ -124,7 +124,7 @@ class Task(QThread):
     ``cancelled()``.
     """
 
-    progress = Signal(float)
+    progress = Signal(object)  # A float percentage, or a richer progress object.
     succeeded = Signal(object)
     failed = Signal(object)
     cancelled = Signal()

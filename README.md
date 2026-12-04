@@ -4,16 +4,19 @@ Move your photos, contacts, messages and more from an iPhone to an Android phone
 phones plugged into a Windows PC. PhoneBridge only **reads** from the iPhone and only **adds**
 files to the Android phone. It never deletes anything on either phone.
 
-> **Status:** Phase 2 of 5 (device detection, iPhone backup and backup reading). Moving
-> data to the Android phone arrives in Phase 3.
+> **Status:** Phase 3 of 5. Photos, videos and contacts move to the Android phone.
+> WhatsApp (Phase 4) and the remaining categories (Phase 5) are listed in the app as
+> "coming in a later version".
 
 ![Both phones ready](docs/screenshots/4-ready-light.png)
 
-![Waiting for Trust and USB debugging, dark mode](docs/screenshots/3-trust-and-allow-dark.png)
+![Choosing what to move, dark mode](docs/screenshots/8-choose-dark.png)
 
-![Backup in progress, dark mode](docs/screenshots/6-backup-running-dark.png)
+![Review before anything is copied](docs/screenshots/9-review-light.png)
 
-![What's in the backup](docs/screenshots/7-backup-done-light.png)
+![Cable pulled mid-transfer: nothing is lost, click Resume](docs/screenshots/11-cable-pulled-light.png)
+
+![Results with reasons](docs/screenshots/12-done-light.png)
 
 ## What works today
 
@@ -35,6 +38,35 @@ files to the Android phone. It never deletes anything on either phone.
 - Reads the backup's index (`Manifest.db`) and shows what's inside: photos and videos,
   contacts, calendar, messages, WhatsApp, voice memos, notes and Files-app documents, with
   counts, sizes and what isn't included (for example iCloud-only photos).
+- **Choose what to move.** Tick or untick each category, for example untick photos you've
+  already saved elsewhere. For photos and videos you can also pick photos only, videos only,
+  or a date range.
+- **Photos and videos** go to `DCIM/FromiPhone` on the Android phone, keeping their dates
+  (EXIF and file date), so the gallery sorts them correctly:
+  - HEIC photos can be converted to JPG with the date, location and colour profile kept
+    and the rotation baked in. This is on by default only for Android 9 and older, which
+    can't reliably open HEIC.
+  - Edited photos are copied as they look on the iPhone. The unedited originals can be
+    copied too. Apple's `.AAE` edit files are left out because Android can't use them.
+  - Live Photos: the still photo is always copied. The motion clip is optional and is
+    copied as a separate video.
+  - HEVC videos can optionally be converted to H.264 for older phones (uses a bundled
+    ffmpeg).
+- **Contacts** become a standard vCard file (`Download/PhoneBridge/iPhone contacts.vcf`)
+  with names, phones, emails, addresses, birthdays, notes and photos. PhoneBridge then opens
+  Android's import screen on the phone. Android requires a tap on the phone to confirm.
+- **A review screen before copying** shows what will be copied and the space needed. If the
+  phone doesn't have room, the app says so up front.
+- **Safe copying:**
+  - Nothing on the phone is ever replaced. A different file with the same name gets a new
+    name like `IMG_0001 (2).jpg`. Files that are already there are skipped.
+  - Every file is checked after copying: size always, plus SHA-256 when the phone supports
+    it.
+  - If a cable comes out or the phone fills up, nothing is lost. Click **Resume** to carry
+    on, and nothing is copied twice.
+- **A results screen** shows what was copied, skipped and failed, with reasons. A full HTML
+  report is saved in `%LOCALAPPDATA%\PhoneBridge\reports`.
+- **Deleting the PC backup** is offered only at the end, and only after you confirm.
 - Follows Windows' light or dark mode.
 - Logs to `%LOCALAPPDATA%\PhoneBridge\logs\phonebridge.log`.
 
@@ -60,6 +92,23 @@ files to the Android phone. It never deletes anything on either phone.
    Android card. PhoneBridge downloads Google's platform-tools from `dl.google.com` into
    `%LOCALAPPDATA%\PhoneBridge\tools`. If you already have `adb` on your PATH, that copy is
    used instead.
+
+### Trying it without phones (demo mode)
+
+```powershell
+python -m phonebridge --simulate
+```
+
+This runs the real app against a simulated iPhone and Android phone, using real HEIC, JPEG,
+PNG and HEVC files, a real address book and real ADB commands checked by the same safety
+guard. Everything stays in a temporary folder. To try the problem cases:
+
+| Option | What it simulates |
+| --- | --- |
+| `--sim-encrypted` | Encrypted backup. The password is `correct horse battery staple`. |
+| `--sim-android 28` | An Android 9 phone, so HEIC conversion is on by default. |
+| `--sim-cable-pull 3` | The Android cable comes out after 3 files. **Resume** plugs it back in. |
+| `--sim-low-storage` | An Android phone that's almost full. |
 
 ### Where backups go
 
@@ -90,6 +139,36 @@ The tests use fakes for ADB and the iPhone library, so no phones are needed. CI 
 on Windows and Linux for every pull request and also renders screenshots of the main
 window (download them from the workflow run's **Artifacts**).
 
+### End-to-end simulations
+
+```powershell
+python tools/simulate.py --out simulation-report.md
+```
+
+These run the whole pipeline (detection, backup, reading, planning, copying, checking and
+resuming) against simulated phones, in real-life situations:
+
+- a cable pulled during the backup
+- a cable pulled during the copy
+- a phone that fills up part-way through
+- a wrong backup password
+- a corrupted copy, and a phone that can't compute checksums
+- running the transfer twice, with a file of the user's own already on the phone
+- an untrusted iPhone, USB debugging not allowed, and a missing Apple driver
+
+Each scenario also checks that no delete, move or uninstall command ever reached the phone.
+CI runs them on Windows and puts the report on the workflow run's summary page.
+
+### Needs testing on real phones
+
+The simulations can't cover USB drivers, real trust prompts, or each Android maker's own
+contacts and gallery apps. Before a release, test these on real devices:
+
+- The contacts import screen opening on Samsung, Pixel and Xiaomi phones.
+- The gallery showing new photos straight away (the media scan).
+- HEIC conversion speed on a library of several thousand photos.
+- Pulling the USB cable mid-transfer on Windows 10 and Windows 11.
+
 ## Design
 
 ```
@@ -97,7 +176,10 @@ src/phonebridge/
   domain/      Pure data and user-facing messages (no device libraries, no Qt)
   devices/     Adapters: ADB wrapper, Android and iPhone detection, ADB download
   backup/      Reading backups: Manifest.db index, encrypted backups, data categories
-  services/    Use cases: device monitoring, creating and resuming backups
+  transfer/    Moving data: engine (verify, never overwrite, resume journal), photos,
+               contacts, media conversion, HTML report
+  services/    Use cases: device monitoring, backups, transfers
+  simulator/   Simulated iPhone and Android phone, scenarios, and the --simulate demo
   ui/          PySide6: design tokens (theme.py), widgets, presenters, screens/, workers
   app.py       Composition root: wires everything together
 ```

@@ -42,6 +42,11 @@ the app must be simple, safe, and must never lose or delete data.
 - `src/phonebridge/domain/`: pure data and every user-facing message (`guidance.py`).
 - `src/phonebridge/backup/`: reading iPhone backups (Manifest.db, encrypted or not). No Qt.
 - `src/phonebridge/services/`: use cases (device monitoring, creating backups). No Qt.
+- `src/phonebridge/transfer/`: copying to the Android phone (engine, journal, photos,
+  contacts, media conversion, report). No Qt.
+- `src/phonebridge/simulator/`: simulated iPhone and Android phone, end-to-end scenarios
+  (`python tools/simulate.py`), and demo mode (`python -m phonebridge --simulate`). Run the
+  scenarios as well as pytest before calling a phase done.
 - `tests/`: pytest. Device access is faked (fake ADB runner, mocked pymobiledevice3).
 
 ## Working agreement

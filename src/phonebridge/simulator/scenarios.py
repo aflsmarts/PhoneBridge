@@ -1,0 +1,482 @@
+"""End-to-end simulations of real-life situations, with a pass/fail report.
+
+Each scenario runs the real PhoneBridge services (detection, backup, backup reading,
+planning, transfer, verification, resume) against simulated phones, injects a fault,
+and checks the outcome. Run them with ``python tools/simulate.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import shutil
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from phonebridge.backup.categories import Category
+from phonebridge.backup.reader import BackupPasswordRequired
+from phonebridge.backup.session import OpenedBackup
+from phonebridge.devices.adb import Adb
+from phonebridge.devices.android import AndroidDetector
+from phonebridge.devices.android_target import AndroidTarget
+from phonebridge.domain import guidance
+from phonebridge.domain.devices import AndroidStatus, IPhoneStatus
+from phonebridge.domain.guidance import PhoneBridgeError
+from phonebridge.services.backup_service import BackupInterrupted, BackupService
+from phonebridge.services.device_monitor import DeviceMonitor, Readiness
+from phonebridge.services.transfer_service import LowStorage, TransferInterrupted, TransferService
+from phonebridge.simulator.android import AndroidFaults, SimulatedAndroid
+from phonebridge.simulator.iphone import (
+    SIM_PASSWORD,
+    SIM_UDID,
+    SimulatedIPhone,
+    cached_library,
+    simulated_open,
+)
+from phonebridge.transfer.photos import DEST_DIR, PhotoOptions
+from phonebridge.transfer.plan import Selection
+
+DESTRUCTIVE_WORDS = ("rm ", "rmdir", " mv ", "dd ", "pm uninstall", "pm clear", "content delete")
+
+
+@dataclass
+class Check:
+    description: str
+    passed: bool
+    detail: str = ""
+
+
+@dataclass
+class ScenarioResult:
+    name: str
+    summary: str
+    checks: list[Check] = field(default_factory=list)
+    error: str | None = None
+    seconds: float = 0.0
+
+    @property
+    def passed(self) -> bool:
+        return self.error is None and all(c.passed for c in self.checks)
+
+    def check(self, description: str, passed: bool, detail: str = "") -> bool:
+        self.checks.append(Check(description, bool(passed), detail))
+        return bool(passed)
+
+
+class Sim:
+    """A PC with a simulated iPhone and Android phone plugged in."""
+
+    def __init__(self, root: Path, *, encrypted: bool = False, android_sdk: int = 34,
+                 android_faults: AndroidFaults | None = None):
+        self.root = root
+        self.work = root / "work"
+        self.iphone = SimulatedIPhone(encrypted=encrypted)
+        release = {28: "9", 29: "10", 31: "12", 34: "14"}.get(android_sdk, "14")
+        self.android = SimulatedAndroid(root / "android-sdcard", sdk=android_sdk, release=release,
+                                        faults=android_faults or AndroidFaults())
+        self.adb = Adb("adb", runner=self.android)
+        self.backups = BackupService(self.iphone, self.work, disk_free=lambda _p: 500 * 10**9)
+        self.transfers = TransferService(self.work)
+
+    def monitor(self) -> DeviceMonitor:
+        return DeviceMonitor(self.iphone, AndroidDetector(lambda: self.adb))
+
+    def target(self) -> AndroidTarget:
+        return AndroidTarget(self.adb, self.android.serial, self.android.sdk)
+
+    def backup(self):
+        plan = asyncio.run(self.backups.plan(SIM_UDID))
+        return asyncio.run(self.backups.run(plan, lambda _p: None))
+
+    def open(self, password: str | None = None) -> OpenedBackup:
+        return simulated_open(self.work / "backups" / SIM_UDID, password)
+
+    def journal(self):
+        return self.transfers.journal_for(SIM_UDID, self.android.serial)
+
+    def transfer(self, opened: OpenedBackup, selection: Selection):
+        plan = self.transfers.plan(opened, selection)
+        outcome = self.transfers.run(plan, self.target(), self.journal())
+        return plan, outcome
+
+    def phone_files(self, folder: str = DEST_DIR) -> dict[str, bytes]:
+        return {k: v for k, v in self.android.files().items() if k.startswith(folder + "/")}
+
+
+def default_selection(sdk: int = 34, **photo_overrides) -> Selection:
+    base = PhotoOptions.defaults_for(sdk)
+    options = PhotoOptions(**{**base.__dict__, **photo_overrides})
+    return Selection(frozenset({Category.PHOTOS, Category.CONTACTS}), options)
+
+
+def _no_destructive_commands(sim: Sim, result: ScenarioResult) -> None:
+    bad = [c for c in sim.android.shell_log if any(w in f" {c} " for w in DESTRUCTIVE_WORDS)]
+    result.check("No delete/move/uninstall command was ever sent to the phone", not bad,
+                 "; ".join(bad))
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+# --- Scenarios --------------------------------------------------------------------------
+
+
+def scenario_happy_path(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Happy path (Android 9)", "Detect, back up, read and move photos and "
+                       "contacts to an older Android phone that needs HEIC converted.")
+    sim = Sim(root, android_sdk=28)
+    snapshot = sim.monitor().poll()
+    r.check("Both phones detected and ready", snapshot.readiness is Readiness.READY)
+    info = sim.backup()
+    r.check("Backup created", info.device_name == "Sam's iPhone")
+    opened = sim.open()
+    stats = opened.stats
+    r.check("Inventory counts 11 photos and videos", stats[Category.PHOTOS].items == 11,
+            f"found {stats[Category.PHOTOS].items}")
+    selection = default_selection(28)
+    r.check("HEIC conversion is on by default for Android 9", selection.photos.heic_to_jpg)
+    plan, outcome = sim.transfer(opened, selection)
+    report = outcome.report
+    r.check("Every planned item was copied", len(report.copied) == len(plan.items),
+            f"{len(report.copied)}/{len(plan.items)} copied, failed: "
+            f"{[(f.label, f.reason) for f in report.failed]}")
+    files = sim.phone_files()
+    names = sorted(p.rsplit("/", 1)[-1] for p in files)
+    r.check("No HEIC files on the phone (all converted)", not any(n.lower().endswith(".heic") for n in names),
+            ", ".join(names))
+    r.check("Edited version copied instead of the original (IMG_0007)",
+            files.get(f"{DEST_DIR}/IMG_0007.jpg", b"")[:2] == b"\xff\xd8")
+    r.check("Same-numbered photo from the next folder kept as a separate file",
+            f"{DEST_DIR}/IMG_0001 (2).jpg" in files, ", ".join(names))
+    r.check(".AAE edit files and the Photos database were not copied",
+            not any(n.lower().endswith((".aae", ".sqlite")) for n in names))
+    r.check("Live Photo motion clip left out by default", "IMG_0006_live.MOV" not in names)
+
+    from PIL import Image
+
+    jpg = sim.android.local(f"{DEST_DIR}/IMG_0002.jpg")
+    with Image.open(jpg) as image:
+        exif = image.getexif()
+        r.check("Converted photo keeps its date taken (EXIF)",
+                str(exif.get(0x0132, "")).startswith("2022:08:19"), str(exif.get(0x0132)))
+        r.check("Rotated photo comes out upright, with no rotation flag left to double-apply",
+                image.size == (320, 240) and exif.get(0x0112, 1) == 1,
+                f"{image.size}, orientation {exif.get(0x0112)}")
+    with Image.open(sim.android.local(f"{DEST_DIR}/IMG_0001.jpg")) as image:
+        r.check("GPS location kept", bool(image.getexif().get_ifd(0x8825)))
+    mtime = time.gmtime(jpg.stat().st_mtime)
+    r.check("File date on the phone matches when the photo was taken",
+            (mtime.tm_year, mtime.tm_mon, mtime.tm_mday) == (2022, 8, 19), time.asctime(mtime))
+
+    vcf = sim.android.files().get("/sdcard/Download/PhoneBridge/iPhone contacts.vcf", b"").decode()
+    r.check("Contacts file has 25 contacts (empty record skipped)", vcf.count("BEGIN:VCARD") == 25,
+            f"{vcf.count('BEGIN:VCARD')} cards")
+    r.check("Accented and Chinese names survive", "Núñez" in vcf and "李" in vcf)
+    r.check("Custom phone label kept", "TYPE=Gym locker" in vcf)
+    r.check("Contact photo included", "PHOTO;ENCODING=b;TYPE=JPEG:" in vcf)
+    r.check("Contacts import screen opened on the phone", outcome.contacts_import_opened is True)
+    r.check("Gallery refreshed", sim.android.media_scans > 0)
+    _no_destructive_commands(sim, r)
+    opened.close()
+    return r
+
+
+def scenario_modern_android_keeps_heic(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Modern Android keeps HEIC", "Android 14 opens HEIC itself, so photos are "
+                       "copied untouched by default (smaller, identical to the iPhone's).")
+    sim = Sim(root, android_sdk=34)
+    sim.backup()
+    opened = sim.open()
+    selection = default_selection(34)
+    r.check("HEIC conversion off by default on Android 14", not selection.photos.heic_to_jpg)
+    sim.transfer(opened, selection)
+    files = sim.phone_files()
+    original = next(f.data for f in cached_library() if f.path.endswith("100APPLE/IMG_0003.HEIC"))
+    r.check("HEIC copied byte-for-byte", files.get(f"{DEST_DIR}/IMG_0003.HEIC") == original)
+    opened.close()
+    return r
+
+
+def scenario_choose_categories(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Unticking categories", "Photos already in Google Photos: only contacts are "
+                       "moved. Then photos only, without videos.")
+    sim = Sim(root)
+    sim.backup()
+    opened = sim.open()
+    plan, _ = sim.transfer(opened, Selection(frozenset({Category.CONTACTS})))
+    r.check("Only the contacts file was planned", [i.category for i in plan.items] == [Category.CONTACTS])
+    r.check("Nothing written to the camera folder", not sim.phone_files())
+    plan, _ = sim.transfer(opened, default_selection(include_videos=False))
+    names = [p.rsplit("/", 1)[-1] for p in sim.phone_files()]
+    r.check("No videos copied when videos are unticked",
+            not any(n.lower().endswith((".mov", ".mp4")) for n in names), ", ".join(names))
+    opened.close()
+    return r
+
+
+def scenario_live_and_video_conversion(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Live Photos and video conversion", "Optional extras: keep the Live Photo "
+                       "motion clip, and convert HEVC videos to H.264 for older phones.")
+    sim = Sim(root, android_sdk=28)
+    sim.backup()
+    opened = sim.open()
+    from phonebridge.transfer.media import ffmpeg_path, video_codec
+
+    selection = default_selection(28, include_live_motion=True, convert_videos=True)
+    _, outcome = sim.transfer(opened, selection)
+    names = sorted(p.rsplit("/", 1)[-1] for p in sim.phone_files())
+    r.check("Live Photo motion clip copied next to the still", "IMG_0006_live.mp4" in names,
+            ", ".join(names))
+    if ffmpeg_path():
+        codec = video_codec(sim.android.local(f"{DEST_DIR}/IMG_0008.mp4"))
+        r.check("HEVC video converted to H.264", codec == "h264", str(codec))
+    r.check("Nothing failed", not outcome.report.failed,
+            str([(f.label, f.reason) for f in outcome.report.failed]))
+    opened.close()
+    return r
+
+
+def scenario_cable_pulled_during_backup(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Cable pulled during the backup", "The iPhone disconnects at 40%. The user "
+                       "plugs it back in and resumes.")
+    sim = Sim(root)
+    sim.iphone.faults.disconnect_at_percent = 40
+    plan = asyncio.run(sim.backups.plan(SIM_UDID))
+    try:
+        asyncio.run(sim.backups.run(plan, lambda _p: None))
+        r.check("Disconnect reported", False, "no error raised")
+    except BackupInterrupted as exc:
+        r.check("Disconnect reported with resume guidance", exc.guidance is guidance.BACKUP_INTERRUPTED)
+    plan = asyncio.run(sim.backups.plan(SIM_UDID))
+    r.check("Next attempt resumes instead of starting over", plan.resume)
+    info = asyncio.run(sim.backups.run(plan, lambda _p: None))
+    r.check("Resumed backup completes", info is not None)
+    r.check("Second run was incremental", sim.iphone.backups_run[-1]["full"] is False)
+    return r
+
+
+def scenario_cable_pulled_during_transfer(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Cable pulled during the transfer", "The Android phone disconnects in the "
+                       "middle of copying the 5th file, leaving half a file behind.")
+    sim = Sim(root, android_faults=AndroidFaults(disconnect_after_pushes=4))
+    sim.backup()
+    opened = sim.open()
+    selection = default_selection()
+    try:
+        sim.transfer(opened, selection)
+        r.check("Disconnect reported", False, "no error raised")
+    except TransferInterrupted as exc:
+        r.check("Disconnect reported, 4 files already safe", len(exc.report.copied) == 4,
+                f"{len(exc.report.copied)} copied")
+    partial_files = len(sim.phone_files())
+    r.check("A partial file was left on the phone (as with a real pulled cable)", partial_files == 4,
+            f"{partial_files} files")
+    sim.android.reconnect()
+    plan, outcome = sim.transfer(opened, selection)
+    report = outcome.report
+    earlier = [x for x in report.copied if "earlier run" in x.reason]
+    r.check("Resume doesn't copy the first 4 files again", len(earlier) == 4, f"{len(earlier)}")
+    r.check("Everything is on the phone after resuming", len(report.copied) == len(plan.items),
+            f"{len(report.copied)}/{len(plan.items)}")
+    files = sim.phone_files()
+    r.check("The half-written file was completed, not duplicated",
+            not any(" (2)." in p and "IMG_0001" not in p for p in files),
+            ", ".join(sorted(p.rsplit('/', 1)[-1] for p in files)))
+    sizes_ok = all(sim.target().size_of(x.dest_path) == x.bytes for x in report.copied if x.bytes)
+    r.check("Every file on the phone has the right size", sizes_ok)
+    _no_destructive_commands(sim, r)
+    opened.close()
+    return r
+
+
+def scenario_run_twice_and_existing_files(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Running again and files already on the phone", "The user runs the transfer "
+                       "twice, and the phone already has a different photo with the same name.")
+    sim = Sim(root)
+    sim.backup()
+    opened = sim.open()
+    users_own = b"the user's own photo, must never be touched"
+    path = sim.android.local(f"{DEST_DIR}/IMG_0004.JPG")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(users_own)
+    before = _sha(users_own)
+    plan, first = sim.transfer(opened, default_selection())
+    r.check("User's existing file untouched", _sha(path.read_bytes()) == before)
+    files = sim.phone_files()
+    r.check("Our copy saved under a new name instead", f"{DEST_DIR}/IMG_0004 (2).JPG" in files)
+
+    shutil.rmtree(sim.work / "transfers")  # Forget the journal: rely on what's on the phone.
+    _, second = sim.transfer(opened, default_selection())
+    r.check("Second run copies nothing new", not second.report.copied,
+            f"{len(second.report.copied)} copied")
+    r.check("Second run reports items as already on the phone",
+            len(second.report.skipped) == len(plan.items), f"{len(second.report.skipped)} skipped")
+    r.check("No duplicates created", len(sim.phone_files()) == len(files))
+    opened.close()
+    return r
+
+
+def scenario_low_storage(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Low storage on the Android phone", "The phone has 1 MB free before "
+                       "starting; then another fills up during the copy.")
+    sim = Sim(root, android_faults=AndroidFaults(capacity_bytes=1_000_000))
+    sim.backup()
+    opened = sim.open()
+    try:
+        sim.transfer(opened, default_selection())
+        r.check("Low storage caught before copying", False, "no error")
+    except LowStorage as exc:
+        r.check("Low storage caught before copying anything", exc.guidance is guidance.LOW_ANDROID_STORAGE)
+    r.check("Nothing was written", not sim.android.files())
+
+    sim2 = Sim(root / "second", android_faults=AndroidFaults(capacity_bytes=20_000))
+    sim2.backup()
+    opened2 = sim2.open()
+    from phonebridge.transfer import engine as engine_module
+
+    margin = engine_module.SPACE_MARGIN_BYTES
+    engine_module.SPACE_MARGIN_BYTES = -10**9  # Pretend the estimate was too optimistic.
+    try:
+        sim2.transfer(opened2, default_selection())
+        r.check("Running out of space mid-way is reported", False, "no error")
+    except TransferInterrupted as exc:
+        r.check("Running out of space mid-way stops safely and reports it",
+                str(exc) == "storage full", str(exc))
+    finally:
+        engine_module.SPACE_MARGIN_BYTES = margin
+    opened.close()
+    opened2.close()
+    return r
+
+
+def scenario_wrong_password(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Encrypted backup and a wrong password", "The user mistypes the backup "
+                       "password, then gets it right.")
+    sim = Sim(root, encrypted=True)
+    sim.backup()
+    try:
+        sim.open()
+        r.check("Password asked for", False)
+    except BackupPasswordRequired:
+        r.check("Password asked for", True)
+    try:
+        sim.open("letmein")
+        r.check("Wrong password rejected", False)
+    except PhoneBridgeError as exc:
+        r.check("Wrong password rejected with a friendly message",
+                exc.guidance is guidance.WRONG_BACKUP_PASSWORD)
+    opened = sim.open(SIM_PASSWORD)
+    r.check("Right password opens the backup", opened.stats[Category.PHOTOS].items == 11)
+    session = (sim.work / "sessions" / f"{SIM_UDID}.json").read_text()
+    r.check("Password not saved anywhere in the session file", SIM_PASSWORD not in session)
+    opened.close()
+    return r
+
+
+def scenario_verification(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Copy verification", "A copy gets corrupted once (retried and fixed), one "
+                       "always fails (reported), and a phone without sha256sum.")
+    sim = Sim(root, android_faults=AndroidFaults(corrupt_pushes=1))
+    sim.backup()
+    opened = sim.open()
+    _, outcome = sim.transfer(opened, Selection(frozenset({Category.CONTACTS})))
+    r.check("Corrupted copy detected and redone", outcome.report.copied and not outcome.report.failed)
+    opened.close()
+
+    sim2 = Sim(root / "b", android_faults=AndroidFaults(corrupt_pushes=2))
+    sim2.backup()
+    opened2 = sim2.open()
+    _, outcome2 = sim2.transfer(opened2, Selection(frozenset({Category.CONTACTS})))
+    failed = outcome2.report.failed
+    r.check("A copy that keeps failing is reported with a reason",
+            len(failed) == 1 and "didn't match" in failed[0].reason,
+            failed[0].reason if failed else "no failure")
+    opened2.close()
+
+    sim3 = Sim(root / "c", android_faults=AndroidFaults(has_sha256sum=False))
+    sim3.backup()
+    opened3 = sim3.open()
+    _, outcome3 = sim3.transfer(opened3, default_selection())
+    r.check("Phone without sha256sum: size checks still pass", not outcome3.report.failed)
+    opened3.close()
+    return r
+
+
+def scenario_detection_problems(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Connection problems", "No Apple driver, iPhone not trusted, USB debugging "
+                       "not allowed, Android not plugged in.")
+    sim = Sim(root)
+    sim.iphone.driver_installed = False
+    snap = sim.monitor().poll()
+    r.check("Missing Apple driver explained", snap.iphone_problem is guidance.APPLE_DRIVER_MISSING)
+    sim.iphone.driver_installed = True
+    sim.iphone.status = IPhoneStatus.WAITING_FOR_TRUST
+    snap = sim.monitor().poll()
+    r.check("Untrusted iPhone: asks the user to tap Trust",
+            snap.iphone_problem is guidance.IPHONE_WAITING_FOR_TRUST)
+    sim.android.faults.unauthorized = True
+    snap = sim.monitor().poll()
+    r.check("USB debugging not allowed yet: explained",
+            snap.android is not None and snap.android.status is AndroidStatus.UNAUTHORIZED
+            and snap.android_problem is guidance.ANDROID_UNAUTHORIZED)
+    sim.android.connected = False
+    snap = sim.monitor().poll()
+    r.check("Android not found: USB debugging steps shown",
+            snap.android_problem is guidance.ANDROID_NOT_FOUND)
+    r.check("Can't continue until both are ready", snap.readiness is Readiness.NEEDS_ATTENTION)
+    return r
+
+
+SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
+    scenario_happy_path,
+    scenario_modern_android_keeps_heic,
+    scenario_choose_categories,
+    scenario_live_and_video_conversion,
+    scenario_cable_pulled_during_backup,
+    scenario_cable_pulled_during_transfer,
+    scenario_run_twice_and_existing_files,
+    scenario_low_storage,
+    scenario_wrong_password,
+    scenario_verification,
+    scenario_detection_problems,
+]
+
+
+def run_all(selected: list[str] | None = None) -> list[ScenarioResult]:
+    results = []
+    for scenario in SCENARIOS:
+        if selected and scenario.__name__ not in selected:
+            continue
+        start = time.perf_counter()
+        with tempfile.TemporaryDirectory(prefix="pb-sim-") as tmp:
+            try:
+                result = scenario(Path(tmp))
+            except Exception as exc:  # noqa: BLE001 - reported as a failed scenario
+                import traceback
+
+                result = ScenarioResult(scenario.__name__, "crashed")
+                result.error = "".join(traceback.format_exception(exc))
+        result.seconds = time.perf_counter() - start
+        results.append(result)
+    return results
+
+
+def as_markdown(results: list[ScenarioResult]) -> str:
+    passed = sum(r.passed for r in results)
+    checks = sum(len(r.checks) for r in results)
+    lines = ["# PhoneBridge simulation report", "",
+             f"**{passed} of {len(results)} scenarios passed** ({checks} checks).", ""]
+    for result in results:
+        mark = "PASS" if result.passed else "FAIL"
+        lines += [f"## {mark}: {result.name} ({result.seconds:.1f}s)", "", result.summary, ""]
+        for check in result.checks:
+            lines.append(f"- {'✅' if check.passed else '❌'} {check.description}"
+                         + (f" ({check.detail})" if check.detail and not check.passed else ""))
+        if result.error:
+            lines += ["", "```", result.error.strip(), "```"]
+        lines.append("")
+    return "\n".join(lines)

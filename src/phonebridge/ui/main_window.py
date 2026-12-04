@@ -7,18 +7,22 @@ from collections.abc import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QStackedWidget, QWidget
 
 from phonebridge import __version__
 from phonebridge.services.device_monitor import DeviceSnapshot
 from phonebridge.ui.screens.backup import BackupScreen
+from phonebridge.ui.screens.choose import ChooseScreen
 from phonebridge.ui.screens.connect import ConnectScreen
+from phonebridge.ui.screens.done import DoneScreen
+from phonebridge.ui.screens.review import ReviewScreen
+from phonebridge.ui.screens.transfer import TransferScreen
 from phonebridge.ui.widgets import StepSidebar
 
 log = logging.getLogger(__name__)
 
-STEPS = ["Connect phones", "Back up iPhone", "Choose what to move", "Review", "Transfer", "Done"]
-STEP_CONNECT, STEP_BACKUP = 0, 1
+STEPS = ["Connect phones", "Back up iPhone", "What to move", "Review", "Transfer", "Done"]
+STEP_CONNECT, STEP_BACKUP, STEP_CHOOSE, STEP_REVIEW, STEP_TRANSFER, STEP_DONE = range(6)
 
 
 class MainWindow(QMainWindow):
@@ -28,6 +32,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1040, 680)
         self._log_path = log_path
         self._on_close: Callable[[], None] | None = None
+        self._can_close: Callable[[], bool] | None = None
 
         root = QWidget()
         root.setObjectName("Root")
@@ -41,8 +46,13 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.connect_screen = ConnectScreen()
         self.backup_screen = BackupScreen()
-        self.stack.addWidget(self.connect_screen)
-        self.stack.addWidget(self.backup_screen)
+        self.choose_screen = ChooseScreen()
+        self.review_screen = ReviewScreen()
+        self.transfer_screen = TransferScreen()
+        self.done_screen = DoneScreen()
+        for screen in (self.connect_screen, self.backup_screen, self.choose_screen,
+                       self.review_screen, self.transfer_screen, self.done_screen):
+            self.stack.addWidget(screen)
         layout.addWidget(self.sidebar)
         layout.addWidget(self.stack, 1)
         self.setCentralWidget(root)
@@ -61,15 +71,14 @@ class MainWindow(QMainWindow):
     def show_snapshot(self, snapshot: DeviceSnapshot) -> None:
         self.connect_screen.render(snapshot)
 
-    def show_coming_next(self) -> None:
-        QMessageBox.information(
-            self,
-            "Coming next",
-            "Your backup is ready. Choosing what to move to the Android phone arrives in the "
-            "next version of PhoneBridge.",
-        )
-
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt naming
+        if self._can_close is not None and not self._can_close():
+            event.ignore()
+            return
         if self._on_close:
             self._on_close()
         super().closeEvent(event)
+
+    def can_close(self, check: Callable[[], bool]) -> None:
+        """``check`` returns False to keep the window open (e.g. mid-transfer)."""
+        self._can_close = check

@@ -10,24 +10,20 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
-    QFrame,
     QGridLayout,
     QHBoxLayout,
     QProgressBar,
     QPushButton,
-    QVBoxLayout,
     QWidget,
 )
 
-from phonebridge.backup.categories import Category, CategoryStats, inventory
 from phonebridge.backup.reader import (
-    Backup,
     BackupInfo,
     BackupPasswordRequired,
     NotABackupError,
-    open_backup,
     read_backup_info,
 )
+from phonebridge.backup.session import OpenedBackup, open_and_inventory
 from phonebridge.domain import guidance
 from phonebridge.domain.devices import IPhoneInfo
 from phonebridge.domain.guidance import Guidance, PhoneBridgeError
@@ -48,7 +44,7 @@ from phonebridge.ui.backup_presenter import (
 )
 from phonebridge.ui.screens.base import Screen
 from phonebridge.ui.theme import Tone
-from phonebridge.ui.widgets import GuidanceBanner, divider, label, styled
+from phonebridge.ui.widgets import Card, GuidanceBanner, clear_layout, divider, label, styled
 from phonebridge.ui.workers import Task
 
 log = logging.getLogger(__name__)
@@ -64,24 +60,6 @@ class BackupStage(Enum):
 
 
 # --- View -------------------------------------------------------------------------------
-
-
-class _Card(QFrame):
-    def __init__(self, title: str):
-        super().__init__()
-        styled(self, "card")
-        self.layout_ = QVBoxLayout(self)
-        self.layout_.setContentsMargins(theme.SPACE_6, theme.SPACE_5, theme.SPACE_6, theme.SPACE_5)
-        self.layout_.setSpacing(theme.SPACE_3)
-        self.heading = label(title, "h2")
-        self.layout_.addWidget(self.heading)
-
-
-def _clear(layout) -> None:
-    while layout.count():
-        item = layout.takeAt(0)
-        if item.widget():
-            item.widget().deleteLater()
 
 
 class BackupScreen(Screen):
@@ -101,12 +79,12 @@ class BackupScreen(Screen):
             parent,
         )
         # Details
-        self.details_card = _Card("Backup details")
+        self.details_card = Card("Backup details")
         self._details = QGridLayout()
         self._details.setHorizontalSpacing(theme.SPACE_4)
         self._details.setVerticalSpacing(theme.SPACE_2)
         self._details.setColumnStretch(1, 1)
-        self.details_card.layout_.addLayout(self._details)
+        self.details_card.content.addLayout(self._details)
         links = QHBoxLayout()
         links.setSpacing(theme.SPACE_6)
         self.use_previous = QPushButton("Use the earlier backup as it is")
@@ -123,7 +101,7 @@ class BackupScreen(Screen):
         links.addWidget(self.change_folder)
         links.addWidget(self.use_existing)
         links.addStretch(1)
-        self.details_card.layout_.addLayout(links)
+        self.details_card.content.addLayout(links)
         self.body.addWidget(self.details_card)
         self.body.addSpacing(theme.SPACE_3)
 
@@ -131,14 +109,14 @@ class BackupScreen(Screen):
         self.body.addWidget(self.banner)
 
         # Progress
-        self.progress_card = _Card("Backing up")
+        self.progress_card = Card("Backing up")
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
         self.progress.setAccessibleName("Backup progress")
         self.progress_label = label("", "body-muted")
-        self.progress_card.layout_.addWidget(self.progress)
-        self.progress_card.layout_.addWidget(self.progress_label)
-        self.progress_card.layout_.addWidget(label(
+        self.progress_card.content.addWidget(self.progress)
+        self.progress_card.content.addWidget(self.progress_label)
+        self.progress_card.content.addWidget(label(
             "Keep your iPhone unlocked and plugged in. It may ask for its passcode to allow "
             "the backup. If the cable comes out, PhoneBridge carries on from where it stopped.",
             "caption", wrap=True,
@@ -147,15 +125,15 @@ class BackupScreen(Screen):
         self.body.addWidget(self.progress_card)
 
         # Results
-        self.results_card = _Card("What's in your backup")
+        self.results_card = Card("What's in your backup")
         self.results_summary = label("", "body-muted", wrap=True)
-        self.results_card.layout_.addWidget(self.results_summary)
-        self.results_card.layout_.addWidget(divider())
+        self.results_card.content.addWidget(self.results_summary)
+        self.results_card.content.addWidget(divider())
         self._results = QGridLayout()
         self._results.setHorizontalSpacing(theme.SPACE_6)
         self._results.setVerticalSpacing(theme.SPACE_1)
         self._results.setColumnStretch(1, 1)
-        self.results_card.layout_.addLayout(self._results)
+        self.results_card.content.addLayout(self._results)
         self.results_card.setVisible(False)
         self.body.addWidget(self.results_card)
         self.finish_body()
@@ -193,7 +171,7 @@ class BackupScreen(Screen):
         }[stage])
 
     def show_details(self, rows: list[tuple[str, str]]) -> None:
-        _clear(self._details)
+        clear_layout(self._details)
         for row, (key, value) in enumerate(rows):
             self._details.addWidget(label(key, "key"), row, 0, Qt.AlignmentFlag.AlignTop)
             self._details.addWidget(label(value, "value", wrap=True), row, 1)
@@ -208,7 +186,7 @@ class BackupScreen(Screen):
 
     def show_results(self, summary: str, rows: list[InventoryRow]) -> None:
         self.results_summary.setText(summary)
-        _clear(self._results)
+        clear_layout(self._results)
         for i, row in enumerate(rows):
             title = label(row.title, "row-title" if row.available else "row-unavailable")
             self._results.addWidget(title, i * 2, 0, Qt.AlignmentFlag.AlignTop)
@@ -225,21 +203,6 @@ class BackupScreen(Screen):
 
 
 # --- Flow -------------------------------------------------------------------------------
-
-
-@dataclass
-class OpenedBackup:
-    backup: Backup
-    stats: dict[Category, CategoryStats]
-
-
-def open_and_inventory(folder: Path, password: str | None) -> OpenedBackup:
-    backup = open_backup(folder, password=password)
-    try:
-        return OpenedBackup(backup, inventory(backup.manifest))
-    except Exception:
-        backup.close()
-        raise
 
 
 @dataclass
@@ -438,6 +401,13 @@ class BackupFlow(QObject):
             self.screen.show_guidance(guidance.NOT_A_BACKUP, Tone.WARNING)
             return
         self.open(info)
+
+    def release_backup(self) -> None:
+        """Close the opened backup (before its folder is deleted)."""
+        if self.opened is not None:
+            self.opened.backup.close()
+            self.opened = None
+        self.screen.hide_results()
 
     def close(self) -> None:
         if self._task is not None and self._task.isRunning():

@@ -14,7 +14,11 @@ if sys.platform != "win32":  # Windows CI runners have a real desktop session.
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from phonebridge.backup.categories import SPECS, CategoryStats  # noqa: E402
+from phonebridge.backup.categories import (  # noqa: E402
+    SPECS,
+    Category,  # noqa: E402
+    CategoryStats,
+)
 from phonebridge.backup.reader import BackupInfo  # noqa: E402
 from phonebridge.domain import guidance  # noqa: E402
 from phonebridge.domain.devices import (  # noqa: E402
@@ -26,13 +30,21 @@ from phonebridge.domain.devices import (  # noqa: E402
 )
 from phonebridge.services.backup_service import BackupPlan, BackupState  # noqa: E402
 from phonebridge.services.device_monitor import DeviceSnapshot  # noqa: E402
+from phonebridge.transfer.models import ItemResult, ItemStatus, Progress, TransferReport  # noqa: E402
+from phonebridge.transfer.photos import PhotoOptions  # noqa: E402
 from phonebridge.ui import backup_presenter as bp  # noqa: E402
 from phonebridge.ui import theme  # noqa: E402
-from phonebridge.ui.main_window import (
+from phonebridge.ui import transfer_presenter as tp  # noqa: E402
+from phonebridge.ui.main_window import (  # noqa: E402
     STEP_BACKUP,  # noqa: E402
+    STEP_CHOOSE,
+    STEP_DONE,
+    STEP_REVIEW,
+    STEP_TRANSFER,
     MainWindow,  # noqa: E402
 )
 from phonebridge.ui.screens.backup import BackupStage  # noqa: E402
+from phonebridge.ui.screens.review import ReviewStage  # noqa: E402
 
 IPHONE = IPhoneInfo("U", IPhoneStatus.READY, name="Dana's iPhone", model="iPhone 13",
                     product_type="iPhone14,5", ios_version="18.1")
@@ -97,6 +109,49 @@ def backup_states(window: MainWindow) -> dict:
     return {"5-backup-ready": ready, "6-backup-running": running, "7-backup-done": done}
 
 
+def transfer_states(window: MainWindow) -> dict:
+    def choose():
+        window.go_to(STEP_CHOOSE)
+        window.choose_screen.render(tp.choice_rows(_stats()), tp.heic_hint(ANDROID),
+                                    PhotoOptions.defaults_for(ANDROID.sdk))
+
+    def review():
+        window.go_to(STEP_REVIEW)
+        screen = window.review_screen
+        screen.render(
+            "Dana's iPhone (iOS 18.1)", "Pixel 8 (Android 15)",
+            [tp.ReviewRow("Contacts", "1,204 contacts, saved to Download/PhoneBridge on the "
+                          "Android phone. You'll confirm the import on the phone."),
+             tp.ReviewRow("Photos & videos", "4,790 files, about 31.4 GB, to DCIM/FromiPhone "
+                          "(edited versions).")],
+            "Needs about 31.4 GB; the Android phone has 182 GB free.", None)
+        screen.set_stage(ReviewStage.READY)
+
+    def running():
+        window.go_to(STEP_TRANSFER)
+        progress = Progress(1_873, 4_791, 12_600_000_000, 31_400_000_000, "IMG_2231.HEIC")
+        window.transfer_screen.set_progress(progress.fraction, tp.progress_text(progress),
+                                            progress.current, tp.eta_text(progress.fraction, 610))
+
+    def paused():
+        running()
+        window.transfer_screen.show_interrupted(guidance.TRANSFER_INTERRUPTED)
+
+    def done():
+        window.go_to(STEP_DONE)
+        results = ([ItemResult(f"c{i}", "x", Category.PHOTOS, ItemStatus.COPIED) for i in range(4_741)]
+                   + [ItemResult(f"s{i}", "x", Category.PHOTOS, ItemStatus.SKIPPED,
+                                 "Already on the phone") for i in range(48)]
+                   + [ItemResult("f1", "IMG_0412.MOV", Category.PHOTOS, ItemStatus.FAILED,
+                                 "Couldn't read it from the backup (file is damaged)")])
+        window.done_screen.render(tp.results_model(TransferReport(results)), True, True)
+        window.done_screen.show_backup(tp.backup_note(
+            r"C:\Users\Dana\AppData\Local\PhoneBridge\work\backups"))
+
+    return {"8-choose": choose, "9-review": review, "10-copying": running,
+            "11-cable-pulled": paused, "12-done": done}
+
+
 def main(out_dir: str) -> None:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -118,6 +173,16 @@ def main(out_dir: str) -> None:
             window.resize(1180, 820)
             window.go_to(STEP_BACKUP)
             backup_states(window)[name]()
+            window.show()
+            app.processEvents()
+            path = out / f"{name}-{mode}.png"
+            window.grab().save(str(path))
+            print(path)
+            window.close()
+        for name in ("8-choose", "9-review", "10-copying", "11-cable-pulled", "12-done"):
+            window = MainWindow()
+            window.resize(1180, 820)
+            transfer_states(window)[name]()
             window.show()
             app.processEvents()
             path = out / f"{name}-{mode}.png"
