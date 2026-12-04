@@ -64,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     from phonebridge.paths import app_data_dir
     from phonebridge.services.transfer_service import TransferService
     from phonebridge.ui import theme
-    from phonebridge.ui.dialogs import ask_password
+    from phonebridge.ui.dialogs import ask_password, show_whatsapp_guide
     from phonebridge.ui.main_window import STEP_BACKUP, STEP_CONNECT, MainWindow
     from phonebridge.ui.screens.backup import BackupFlow, BackupFlowHooks
     from phonebridge.ui.transfer_flow import TransferFlow, TransferHooks
@@ -156,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
             open_path=lambda path: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))),
             delete_backup=delete_backup,
             reports_dir=(demo.root if demo else app_data_dir()) / "reports",
+            show_whatsapp_guide=lambda android: show_whatsapp_guide(window, android),
         ),
     )
     transfer_flow.navigate.connect(window.go_to)

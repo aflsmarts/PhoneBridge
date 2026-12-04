@@ -14,12 +14,14 @@ from PySide6.QtWidgets import (
 )
 
 from phonebridge.backup.categories import Category
+from phonebridge.domain import guidance
 from phonebridge.transfer.photos import PhotoOptions
 from phonebridge.transfer.plan import Selection
 from phonebridge.ui import theme
 from phonebridge.ui.screens.base import Screen
+from phonebridge.ui.theme import Tone
 from phonebridge.ui.transfer_presenter import ChoiceRow
-from phonebridge.ui.widgets import Card, clear_layout, divider, label, styled
+from phonebridge.ui.widgets import Card, GuidanceBanner, clear_layout, divider, label, styled
 
 # Indent for captions under a checkbox, so they line up with its text.
 CHECK_INDENT = 28
@@ -44,6 +46,7 @@ class ChooseScreen(Screen):
     back_clicked = Signal()
     continue_clicked = Signal()
     selection_changed = Signal()
+    whatsapp_guide_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(
@@ -53,6 +56,11 @@ class ChooseScreen(Screen):
             parent,
         )
         self.checks: dict[Category, QCheckBox] = {}
+
+        self.whatsapp_banner = GuidanceBanner()
+        self.whatsapp_banner.action_clicked.connect(self.whatsapp_guide_clicked)
+        self.body.addWidget(self.whatsapp_banner)
+        self.body.addSpacing(theme.SPACE_3)
 
         self.categories_card = Card("What to move")
         self._rows = QGridLayout()
@@ -152,6 +160,12 @@ class ChooseScreen(Screen):
             if row.note and box.isEnabled():
                 self._rows.addWidget(_caption(row.note), i * 2 + 1, 0, 1, 2)
         self.heic_hint.setText(heic_hint)
+        whatsapp = next((r for r in rows if r.category is Category.WHATSAPP), None)
+        if whatsapp is not None and whatsapp.available:
+            self.whatsapp_banner.show_guidance(guidance.WHATSAPP_MOVE_FIRST, Tone.INFO,
+                                               "How to move WhatsApp chats")
+        else:
+            self.whatsapp_banner.show_guidance(None)
         self.set_photo_options(defaults)
 
     def set_photo_options(self, options: PhotoOptions) -> None:

@@ -51,6 +51,8 @@ class Harness:
             ),
         )
         self.flow.navigate.connect(self.steps.append)
+        self.guides = []
+        self.flow.hooks.show_whatsapp_guide = self.guides.append
 
         backups = BackupService(self.demo.iphone, self.demo.work_dir, disk_free=lambda _p: 10**12)
         plan = asyncio.run(backups.plan(SIM_UDID))
@@ -117,8 +119,8 @@ def test_modern_android_keeps_heic_by_default(qtbot, harness):
 def test_unticking_everything_blocks_continue(qtbot, harness):
     h = harness()
     h.flow.begin(h.opened, h.android)
-    h.choose.checks[Category.PHOTOS].setChecked(False)
-    h.choose.checks[Category.CONTACTS].setChecked(False)
+    for box in h.choose.checks.values():
+        box.setChecked(False)
     assert not h.choose.continue_button.isEnabled()
     assert "at least one" in h.choose.footer_text.text()
     assert not h.choose.photos_card.isVisibleTo(h.choose)
@@ -142,8 +144,11 @@ def test_full_journey_copies_and_reports(qtbot, harness):
     assert h.steps[-1] == STEP_DONE
     assert h.polling == [False, True]  # Device polling paused during the copy.
     assert h.done.title_label.text() == "All done"
-    planned = len(h.flow.prepared.plan.items)  # 10 media files (Live clip off) + contacts
-    assert planned == 11
+    plan = h.flow.prepared.plan
+    planned = len(plan.items)
+    assert plan.count(Category.PHOTOS) == 10  # Live Photo clip off by default.
+    assert plan.count(Category.CONTACTS) == 1
+    assert plan.whatsapp is not None and plan.count(Category.WHATSAPP) > 0
     assert h.done.copied_tile.number.text() == str(planned)
     assert h.done.contacts_banner.isVisibleTo(h.done)
     assert h.flow.report_path is not None and h.flow.report_path.exists()
@@ -220,3 +225,39 @@ def test_delete_backup_needs_confirmation(qtbot, harness):
     assert h.deleted == [h.opened.backup.info.folder]
     assert not h.done.backup_card.isVisibleTo(h.done)
     h.opened = None  # Closed by the delete.
+
+
+def test_whatsapp_banner_and_guide(qtbot, harness):
+    h = harness()
+    h.flow.begin(h.opened, h.android)
+    assert h.choose.checks[Category.WHATSAPP].isChecked()
+    assert h.choose.whatsapp_banner.isVisibleTo(h.choose)
+    h.choose.whatsapp_banner.action.click()
+    assert h.guides == [h.android]
+
+
+def test_whatsapp_archive_journey(qtbot, harness):
+    h = harness()
+    h.flow.begin(h.opened, h.android)
+    h.choose.checks[Category.PHOTOS].setChecked(False)
+    h.choose.checks[Category.CONTACTS].setChecked(False)
+    h.choose.continue_button.click()
+    qtbot.waitUntil(lambda: h.review.stage is ReviewStage.READY, timeout=20_000)
+    row = h.review._rows.itemAtPosition(0, 1).widget().text()
+    assert "4 chats" in row and "WhatsApp-Archive" in row and "aren't in the iPhone backup" in row
+    run_transfer(qtbot, h)
+    assert h.steps[-1] == STEP_DONE
+    assert h.done.whatsapp_banner.isVisibleTo(h.done)
+    assert "WhatsApp-Archive" in h.done.whatsapp_banner.message.text()
+    assert not h.done.contacts_banner.isVisibleTo(h.done)
+
+
+def test_whatsapp_guide_dialog_renders(qtbot):
+    from phonebridge.domain.devices import AndroidInfo, AndroidStatus
+    from phonebridge.domain.whatsapp_migration import migration_guide
+    from phonebridge.ui.dialogs import WhatsAppGuideDialog
+
+    dialog = WhatsAppGuideDialog(migration_guide(AndroidInfo("s", AndroidStatus.READY, sdk=28)))
+    qtbot.addWidget(dialog)
+    assert [p.text() for p in dialog.pills] == ["No", "Check", "Check", "Check"]
+    assert dialog.warning.isVisibleTo(dialog)

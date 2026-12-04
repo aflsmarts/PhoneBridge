@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import shutil
 import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from html import escape as html_escape
 from pathlib import Path
 
 from phonebridge.backup.categories import Category
@@ -431,6 +433,168 @@ def scenario_detection_problems(root: Path) -> ScenarioResult:
     return r
 
 
+# --- WhatsApp -----------------------------------------------------------------------------
+
+
+class _LogCapture(logging.Handler):
+    def __init__(self):
+        super().__init__(logging.DEBUG)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.lines.append(self.format(record))
+
+
+def _whatsapp_selection() -> Selection:
+    return Selection(frozenset({Category.WHATSAPP}), PhotoOptions())
+
+
+def _archive_links_resolve(sim: Sim, folder: str) -> list[str]:
+    """Every relative link in every archive page points at a file that is on the phone."""
+    import posixpath
+    import re
+    from urllib.parse import unquote
+
+    files = sim.android.files()
+    broken = []
+    for path, data in files.items():
+        if not (path.startswith(folder + "/") and path.endswith(".html")):
+            continue
+        for href in re.findall(r'(?:href|src)="([^"]+)"', data.decode("utf-8")):
+            if href.startswith(("http", "data:")):
+                continue
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(href)))
+            if target not in files:
+                broken.append(f"{path.rsplit('/', 1)[-1]} -> {href}")
+    return broken
+
+
+def scenario_whatsapp_archive(root: Path) -> ScenarioResult:
+    from phonebridge.simulator.whatsapp import HTML_TEXT, LONG_CHAT_MESSAGES, SECRET_TEXT
+
+    r = ScenarioResult("WhatsApp readable archive", "Chats, groups, photos, a voice note, a "
+                       "document, a location, a deleted message and an attachment missing from "
+                       "the backup become a readable archive on the Android phone.")
+    capture = _LogCapture()
+    logging.getLogger("phonebridge").addHandler(capture)
+    previous_level = logging.getLogger("phonebridge").level
+    logging.getLogger("phonebridge").setLevel(logging.DEBUG)
+    try:
+        sim = Sim(root)
+        sim.backup()
+        opened = sim.open()
+        plan, outcome = sim.transfer(opened, _whatsapp_selection())
+    finally:
+        logging.getLogger("phonebridge").removeHandler(capture)
+        logging.getLogger("phonebridge").setLevel(previous_level)
+    report = outcome.report
+    summary = plan.whatsapp
+    r.check("Archive planned", summary is not None)
+    if summary is None:
+        return r
+    folder = summary.folder
+    r.check("4 chats (the status-updates list is left out)", summary.chats == 4, str(summary.chats))
+    r.check("Every archive file copied and checked", len(report.copied) == len(plan.items)
+            and not report.failed, f"{len(report.copied)}/{len(plan.items)}, failed: "
+            f"{[(f.label, f.reason) for f in report.failed]}")
+    files = sim.android.files()
+    r.check("index.html is in /sdcard/WhatsApp-Archive", f"{folder}/index.html" in files
+            and folder.startswith("/sdcard/WhatsApp-Archive/"), folder)
+    r.check("Nothing written outside the archive folder",
+            all(p.startswith(folder + "/") for p in files), ", ".join(sorted(files))[:300])
+    pages = {p.rsplit("/", 1)[-1]: v.decode("utf-8") for p, v in files.items() if p.endswith(".html")}
+    amara = pages.get("0001 Amara Okafor.html", "")
+    r.check("Message that looks like HTML is shown as text, never run",
+            "<script>" not in amara and html_escape(HTML_TEXT) in amara)
+    r.check("Photo shown with an embedded thumbnail", "data:image/jpeg;base64," in amara)
+    r.check("Voice note playable from the page", "<audio" in amara)
+    r.check("Missing attachment explained", "not in the iPhone backup" in amara)
+    r.check("Deleted message shown as deleted", "This message was deleted" in amara)
+    group = pages.get("0002 Family 🏡.html", "")
+    r.check("Group chat shows who said what, unknown members as numbers",
+            "Amara Okafor" in group and "+447700900003" in group)
+    r.check("Right-to-left text and emoji survive", "مرحبا" in group and "🏡" in folder + group)
+    media = [p for p in files if "/media/" in p]
+    r.check("Both photos named IMG-group.jpg kept (second renamed)",
+            any(p.endswith("/IMG-group.jpg") for p in media)
+            and any(p.endswith("/IMG-group (2).jpg") for p in media), ", ".join(media))
+    long_pages = [n for n in pages if n.startswith("0005 Long chat")]
+    expected = -(-LONG_CHAT_MESSAGES // 1500)
+    r.check(f"Long chat split into {expected} pages", len(long_pages) == expected,
+            ", ".join(long_pages))
+    r.check("Plain-text copy of every chat", sum(p.endswith(".txt") for p in files) == 4)
+    broken = _archive_links_resolve(sim, folder)
+    r.check("Every link in the archive works", not broken, "; ".join(broken[:5]))
+    leaked = [line for line in capture.lines if SECRET_TEXT in line or "Saturday?" in line]
+    r.check("No message text in the log", not leaked, leaked[0] if leaked else "")
+    r.check("The WhatsApp app's own folders were not touched",
+            not any("com.whatsapp" in c for c in sim.android.shell_log))
+
+    _, again = sim.transfer(opened, _whatsapp_selection())
+    r.check("Running again copies nothing twice (identical files are skipped)",
+            not again.report.copied or all("earlier run" in x.reason for x in again.report.copied))
+    sim.transfers.journal_for(SIM_UDID, sim.android.serial).path.unlink()
+    _, fresh = sim.transfer(opened, _whatsapp_selection())
+    r.check("Even without the journal, the same archive is recognised as already there",
+            len(fresh.report.skipped) == len(plan.items) and not fresh.report.copied,
+            f"{len(fresh.report.skipped)} skipped, {len(fresh.report.copied)} copied")
+    _no_destructive_commands(sim, r)
+    opened.close()
+    return r
+
+
+def scenario_whatsapp_cable_pull(root: Path) -> ScenarioResult:
+    r = ScenarioResult("WhatsApp archive with a cable pull", "The cable comes out while the "
+                       "archive's media is being copied; the user resumes.")
+    sim = Sim(root, android_faults=AndroidFaults(disconnect_after_pushes=3), encrypted=True)
+    sim.backup()
+    opened = sim.open(SIM_PASSWORD)
+    try:
+        sim.transfer(opened, _whatsapp_selection())
+        r.check("Disconnect reported", False, "no error raised")
+    except TransferInterrupted as exc:
+        r.check("Disconnect reported, 3 files already safe", len(exc.report.copied) == 3,
+                str(len(exc.report.copied)))
+    sim.android.reconnect()
+    plan, outcome = sim.transfer(opened, _whatsapp_selection())
+    r.check("Everything is there after resuming (encrypted backup)",
+            len(outcome.report.copied) == len(plan.items) and not outcome.report.failed)
+    folder = plan.whatsapp.folder if plan.whatsapp else ""
+    extra = set(sim.android.files()) - {item.dest_path for item in plan.items}
+    r.check("No duplicate or leftover files from the interrupted copy", not extra,
+            ", ".join(sorted(extra)))
+    broken = _archive_links_resolve(sim, folder)
+    r.check("Every link in the archive works", not broken, "; ".join(broken[:5]))
+    _no_destructive_commands(sim, r)
+    opened.close()
+    return r
+
+
+def scenario_whatsapp_guide(root: Path) -> ScenarioResult:
+    from phonebridge.domain.devices import AndroidInfo
+    from phonebridge.domain.whatsapp_migration import CheckState, migration_guide
+
+    r = ScenarioResult("WhatsApp official move: guidance", "PhoneBridge checks whether "
+                       "WhatsApp's own move can work and explains it; it never moves chats into "
+                       "WhatsApp itself.")
+    old = migration_guide(AndroidInfo("s", AndroidStatus.READY, android_version="9", sdk=28))
+    new = migration_guide(AndroidInfo("s", AndroidStatus.READY, android_version="14", sdk=34))
+    unknown = migration_guide(None)
+    r.check("Android 9: says the official move isn't available, offers the archive",
+            old.possible is False and "archive" in old.headline)
+    r.check("Android 14: version check passes", new.checks[0].state is CheckState.OK)
+    r.check("Factory reset and same number are left for the user to confirm",
+            all(c.state is CheckState.CONFIRM for c in new.checks[1:3]))
+    r.check("Warns that a reset erases the Android phone, so WhatsApp goes first",
+            "erases" in new.warning and "first" in new.warning)
+    r.check("No phone plugged in: asks to plug it in", unknown.checks[0].state is CheckState.CONFIRM)
+    import phonebridge.transfer.whatsapp as reader
+    source = Path(reader.__file__).read_text(encoding="utf-8")
+    r.check("The WhatsApp reader opens the database read-only",
+            "mode=ro" in source and "INSERT" not in source.upper().replace("INSERTED", ""))
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -443,6 +607,9 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_wrong_password,
     scenario_verification,
     scenario_detection_problems,
+    scenario_whatsapp_archive,
+    scenario_whatsapp_cable_pull,
+    scenario_whatsapp_guide,
 ]
 
 

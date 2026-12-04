@@ -4,9 +4,9 @@ Move your photos, contacts, messages and more from an iPhone to an Android phone
 phones plugged into a Windows PC. PhoneBridge only **reads** from the iPhone and only **adds**
 files to the Android phone. It never deletes anything on either phone.
 
-> **Status:** Phase 3 of 5. Photos, videos and contacts move to the Android phone.
-> WhatsApp (Phase 4) and the remaining categories (Phase 5) are listed in the app as
-> "coming in a later version".
+> **Status:** Phase 4 of 5. Photos, videos, contacts and a readable WhatsApp archive move
+> to the Android phone, and the app guides you through WhatsApp's own chat move. The
+> remaining categories (Phase 5) are listed in the app as "coming in a later version".
 
 ![Both phones ready](docs/screenshots/4-ready-light.png)
 
@@ -17,6 +17,10 @@ files to the Android phone. It never deletes anything on either phone.
 ![Cable pulled mid-transfer: nothing is lost, click Resume](docs/screenshots/11-cable-pulled-light.png)
 
 ![Results with reasons](docs/screenshots/12-done-light.png)
+
+![Guide to WhatsApp's own move](docs/screenshots/13-whatsapp-guide-light.png)
+
+<img alt="The WhatsApp archive in the Android phone's browser" src="docs/screenshots/wa-chat-light.png" width="320">
 
 ## What works today
 
@@ -55,6 +59,17 @@ files to the Android phone. It never deletes anything on either phone.
 - **Contacts** become a standard vCard file (`Download/PhoneBridge/iPhone contacts.vcf`)
   with names, phones, emails, addresses, birthdays, notes and photos. PhoneBridge then opens
   Android's import screen on the phone. Android requires a tap on the phone to confirm.
+- **WhatsApp, two ways:**
+  - **Into WhatsApp itself:** PhoneBridge checks whether WhatsApp's own "Move chats to
+    Android" can work (Android 12 or newer, a freshly set-up phone, the same number) and
+    walks you through it. WhatsApp does the move. PhoneBridge never writes to WhatsApp's
+    data and never touches its encryption. Because the move needs a freshly reset phone, the
+    app reminds you to do it *before* copying anything else.
+  - **A readable archive:** every chat as an HTML page you can open in the phone's browser,
+    in `WhatsApp-Archive/<iPhone name> <date>`. It includes photos (with thumbnails),
+    videos, voice notes, documents, locations, group members' names and a plain-text copy
+    of each chat. It works offline and contains no scripts. Message text is never written
+    to the log.
 - **A review screen before copying** shows what will be copied and the space needed. If the
   phone doesn't have room, the app says so up front.
 - **Safe copying:**
@@ -155,6 +170,11 @@ resuming) against simulated phones, in real-life situations:
 - a corrupted copy, and a phone that can't compute checksums
 - running the transfer twice, with a file of the user's own already on the phone
 - an untrusted iPhone, USB debugging not allowed, and a missing Apple driver
+- the WhatsApp archive. It checks group chats, attachments missing from the backup, text
+  that looks like HTML, right-to-left text, a 3,200-message chat split into pages, that
+  every link in the archive works, and that no message text reaches the log
+- the WhatsApp archive with a cable pull, from an encrypted backup
+- the WhatsApp guidance for old and new Android versions
 
 Each scenario also checks that no delete, move or uninstall command ever reached the phone.
 CI runs them on Windows and puts the report on the workflow run's summary page.
@@ -168,6 +188,12 @@ contacts and gallery apps. Before a release, test these on real devices:
 - The gallery showing new photos straight away (the media scan).
 - HEIC conversion speed on a library of several thousand photos.
 - Pulling the USB cable mid-transfer on Windows 10 and Windows 11.
+- WhatsApp: the official move on a Pixel (Android 12+) and with Samsung Smart Switch,
+  following the in-app guide.
+- WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and
+  opening index.html from the Files app in Chrome and Samsung Internet. Some file managers
+  open a page without letting it follow links; the text and thumbnails still show, and
+  full-size media can be opened from the `media` folder.
 
 ## Design
 
@@ -177,7 +203,7 @@ src/phonebridge/
   devices/     Adapters: ADB wrapper, Android and iPhone detection, ADB download
   backup/      Reading backups: Manifest.db index, encrypted backups, data categories
   transfer/    Moving data: engine (verify, never overwrite, resume journal), photos,
-               contacts, media conversion, HTML report
+               contacts, WhatsApp reader and archive, media conversion, HTML report
   services/    Use cases: device monitoring, backups, transfers
   simulator/   Simulated iPhone and Android phone, scenarios, and the --simulate demo
   ui/          PySide6: design tokens (theme.py), widgets, presenters, screens/, workers

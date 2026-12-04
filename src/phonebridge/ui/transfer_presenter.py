@@ -64,6 +64,15 @@ def review_rows(plan: TransferPlan, options: PhotoOptions) -> list[ReviewRow]:
             f"{len(plan.contacts):,} contacts, saved to Download/PhoneBridge on the Android "
             "phone. You'll confirm the import on the phone.",
         ))
+    if plan.whatsapp is not None:
+        wa = plan.whatsapp
+        detail = (f"{wa.chats:,} chats, {wa.messages:,} messages and {wa.media_files:,} "
+                  f"attachments, about {format_size(plan.bytes_for(Category.WHATSAPP))}, as a "
+                  f"readable archive in {wa.folder.replace('/sdcard/', '', 1)}.")
+        if wa.media_missing:
+            detail += (f" {wa.media_missing:,} attachments aren't in the iPhone backup; "
+                       "the chats say where they were.")
+        rows.append(ReviewRow("WhatsApp", detail))
     photos = [i for i in plan.items if i.category is Category.PHOTOS]
     if photos:
         extras = []
