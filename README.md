@@ -10,7 +10,7 @@ either phone.
 > Android to Android moves photos, files, music, recordings and phone contacts. iPhone to
 > iPhone backs up the old iPhone and guides Quick Start, or restores the backup onto a new
 > iPhone that isn't set up yet. There is a Windows installer. Version 2 (the phone toolkit)
-> is under way: Device info, Files on iPhone, Files on Android and Apps are in.
+> is under way: Device info, Files on iPhone, Files on Android, Apps and Backups are in.
 
 ## Installing on Windows
 
@@ -242,7 +242,26 @@ data folders (`Android/data`) aren't reachable without root, and the app doesn't
 ### Apps
 
 The apps installed on either phone, with version and (on iPhone) size, a search box and
-**Save list as CSV**. On Android you can include system apps. The list is read-only.
+**Save list as CSV**. On Android you can include system apps. The list is read-only. Also
+on Android:
+
+- **Back up selected apps (APK):** copies each app's APK files to the PC (all of them for
+  apps delivered as split APKs). It's the app only, not its data.
+- **Install an app from an APK:** after you confirm, installs with `adb install` (or
+  `install-multiple` for split apps), never with `-r` or `-d`. An app that's already on
+  the phone is left exactly as it is, with a plain message saying so.
+
+**Take a screenshot** on the Device info tab (Android) streams the screen straight to
+`Pictures\PhoneBridge` on the PC with `exec-out screencap`, so nothing is saved on the phone.
+
+### Backups
+
+- **iPhone backups on this PC:** finds PhoneBridge's backups and the ones Apple Devices or
+  iTunes made, opens one (asking for its password if needed, never saving it) and copies a
+  category's original files out to a PC folder, without restoring anything to a phone.
+- **Back up an Android phone:** copies photos, videos, music, recordings, downloads and
+  documents to a PC folder, keeping folders and dates. Running it again copies only what's
+  new; a pulled cable just means running it again. App data isn't reachable without root.
 
 ## Setting up a Windows PC to run it from source
 
@@ -356,6 +375,9 @@ resuming) against simulated phones, in real-life situations:
   (resumed), files already there, and copying back to the PC
 - Toolkit Android files and apps: browsing, adding a folder of music with a taken name and
   a cable pull, copying back, and the app list
+- Toolkit backups, APKs and screenshots: an encrypted backup's photos copied out, an
+  Android media backup with a cable pull, split-APK backup, installing (refused for an app
+  that's already there) and a screenshot that leaves nothing on the phone
 - Toolkit device info for an iPhone, an Android 14 phone and an Android 10 phone without a
   cycle count, checking that only read commands are sent and serial numbers stay hidden
 
@@ -411,6 +433,9 @@ contacts and gallery apps. Before a release, test these on real devices:
   and in the Files app's "On My iPhone".
 - Files on Android: browsing on Android 8 to 15 (`find -mindepth`, `stat -c %f`), and the
   app list with and without `--show-versioncode`; iPhone app sizes on iOS 17 and 18.
+- APK install on Xiaomi ("Install via USB"), Samsung and Pixel, including split APKs and
+  Play Protect prompts; `exec-out screencap` on Android 5 to 7 (line-ending quirks); and
+  finding Apple Devices / iTunes backups in both Windows locations.
 - The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
   and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and

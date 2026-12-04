@@ -48,6 +48,15 @@ def subprocess_runner(args: Sequence[str], timeout: float) -> RunResult:
     return RunResult(proc.returncode, proc.stdout, proc.stderr)
 
 
+def subprocess_binary_runner(args: Sequence[str], timeout: float) -> tuple[int, bytes, str]:
+    """Like :func:`subprocess_runner`, but keeps stdout as bytes (for ``exec-out``)."""
+    kwargs = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
+    proc = subprocess.run(list(args), capture_output=True, timeout=timeout, **kwargs)
+    return proc.returncode, proc.stdout, proc.stderr.decode("utf-8", "replace")
+
+
 class AdbError(Exception):
     pass
 
@@ -64,6 +73,7 @@ _FORBIDDEN_COMMANDS = {
 }
 _FORBIDDEN_PM = {"uninstall", "clear", "disable", "disable-user", "hide", "reset-permissions"}
 _OPERATOR_CHARS = ";&|()<>`"
+EXEC_OUT_ALLOWED = frozenset({"screencap -p"})
 
 
 def _split_commands(command: str) -> list[list[str]]:
@@ -218,6 +228,36 @@ class Adb:
     def shell(self, serial: str, command: str, timeout: float = 30) -> RunResult:
         check_shell_command_is_safe(command)
         return self.run("shell", command, serial=serial, timeout=timeout)
+
+    def exec_out(self, serial: str, command: str, timeout: float = 60) -> bytes:
+        """Stream a read-only command's raw output straight to the PC (nothing is left on
+        the phone). Only the commands in :data:`EXEC_OUT_ALLOWED` can run."""
+        if command not in EXEC_OUT_ALLOWED:
+            raise UnsafeCommandError(f"Refusing exec-out {command!r}")
+        binary = getattr(self._run, "binary", None) or subprocess_binary_runner
+        cmd = [self.adb_path, "-s", serial, "exec-out", *command.split()]
+        log.debug("adb exec-out %s", command)
+        try:
+            code, out, err = binary(cmd, timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise AdbError(f"adb exec-out {command} timed out") from exc
+        except OSError as exc:
+            raise AdbError(f"Could not run adb: {exc}") from exc
+        if code != 0:
+            raise AdbError(err.strip() or f"exec-out {command} failed")
+        return out
+
+    def install(self, serial: str, apks: Sequence[Path], timeout: float = 600) -> RunResult:
+        """Install a new app. Never with ``-r`` (replace) or ``-d`` (downgrade): an app
+        that's already installed is left exactly as it is."""
+        if not apks:
+            raise ValueError("No APK given")
+        names = [str(a) for a in apks]
+        if any(n.startswith("-") for n in names):
+            raise UnsafeCommandError("Install options aren't allowed")
+        if len(names) == 1:
+            return self.run("install", names[0], serial=serial, timeout=timeout)
+        return self.run("install-multiple", *names, serial=serial, timeout=timeout)
 
     def getprops(self, serial: str) -> dict[str, str]:
         result = self.shell(serial, "getprop")

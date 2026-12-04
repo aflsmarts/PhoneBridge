@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import (
@@ -10,6 +12,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QProgressBar,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -42,6 +45,11 @@ class DeviceInfoPanel(QWidget):
         top.addWidget(self.title)
         top.addWidget(self.battery_pill)
         top.addStretch(1)
+        self.screenshot_button = QPushButton("Take a screenshot")
+        self.screenshot_button.setToolTip("Saves a picture of the phone's screen on this PC. "
+                                          "Nothing is saved on the phone.")
+        self.screenshot_button.setVisible(False)
+        top.addWidget(self.screenshot_button)
         self.show_serial = QCheckBox("Show serial number")
         top.addWidget(self.show_serial)
         layout.addLayout(top)
@@ -69,6 +77,7 @@ class DeviceInfoPanel(QWidget):
 
     def render(self, info: DeviceInfo) -> None:
         self.info = info
+        self.screenshot_button.setVisible(info.kind == "android")
         self.status.setText("")
         self.error.show_guidance(None)
         self.title.setText(info.title)
@@ -103,10 +112,15 @@ class DeviceInfoPanel(QWidget):
 class DeviceInfoFlow(QObject):
     """Reads the picked phone off the GUI thread and shows it."""
 
-    def __init__(self, panel: DeviceInfoPanel, service: DeviceInfoService):
+    def __init__(self, panel: DeviceInfoPanel, service: DeviceInfoService,
+                 screenshot: Callable[[str, str], Path] | None = None,
+                 open_path: Callable[[Path], None] = lambda _p: None):
         super().__init__(panel)
         self.panel = panel
         self.service = service
+        self.screenshot = screenshot
+        self.open_path = open_path
+        panel.screenshot_button.clicked.connect(self.take_screenshot)
         self.phone: PhoneRef | None = None
         self._task: Task | None = None
 
@@ -139,6 +153,25 @@ class DeviceInfoFlow(QObject):
         else:
             log.warning("Device info failed: %s", exc)
             self.panel.failed(READ_FAILED)
+
+    def take_screenshot(self) -> None:
+        phone, shoot = self.phone, self.screenshot
+        if phone is None or phone.kind != "android" or shoot is None or self._task is not None:
+            return
+        self.panel.status.setText("Taking a screenshot\u2026")
+        task = Task(lambda _p: shoot(phone.id, phone.label), self)
+        task.succeeded.connect(self._shot)
+        task.failed.connect(lambda exc: (setattr(self, "_task", None), self.panel.failed(Guidance(
+            "Couldn't take a screenshot", "Unlock the phone and try again."))))
+        task.finished.connect(task.deleteLater)
+        self._task = task
+        task.start()
+
+    def _shot(self, path: Path) -> None:
+        self._task = None
+        self.last_screenshot = path
+        self.panel.status.setText(f"Screenshot saved: {path}")
+        self.open_path(path)
 
     def wait(self, ms: int = 10_000) -> None:
         if self._task is not None:

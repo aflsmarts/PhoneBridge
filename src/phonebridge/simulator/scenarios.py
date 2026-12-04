@@ -1119,6 +1119,75 @@ def scenario_android_files_and_apps(root: Path) -> ScenarioResult:
     return r
 
 
+def scenario_backups_apks_screenshots(root: Path) -> ScenarioResult:
+    from phonebridge.devices.app_list import AppInfo
+    from phonebridge.services.android_apps_service import (
+        INSTALL_DONE,
+        INSTALL_ERRORS,
+        AndroidAppsService,
+    )
+    from phonebridge.services.backups_service import (
+        backup_android_media,
+        export_category,
+        find_iphone_backups,
+    )
+    from phonebridge.simulator.old_android import make_old_phone
+    from phonebridge.transfer.target import DeviceDisconnected
+
+    r = ScenarioResult("Toolkit: backups, APKs and screenshots", "Browse an encrypted iPhone "
+                       "backup and copy its photos out; back up an Android phone's media with "
+                       "a cable pull; back up and install APKs; take a screenshot.")
+    sim = Sim(root, encrypted=True)
+    sim.backup()
+    found = find_iphone_backups([sim.work / "backups"])
+    r.check("The iPhone backup is found on the PC", len(found) == 1 and found[0].encrypted)
+    opened = sim.open(SIM_PASSWORD)
+    photos = export_category(opened, Category.PHOTOS, root / "out-photos", lambda _p: None)
+    r.check("Photos copied out of the backup without restoring it",
+            len(photos.by("copied")) == opened.stats[Category.PHOTOS].items and not photos.by("failed"))
+    opened.close()
+
+    old = make_old_phone(root / "old", faults=AndroidFaults(disconnect_after_pulls=3))
+    adb = Adb("adb", runner=old)
+    destination = root / "galaxy-backup"
+    try:
+        backup_android_media(adb, old.serial, destination, lambda _p: None)
+        r.check("Cable pull reported", False)
+    except DeviceDisconnected:
+        r.check("Cable pull reported", True)
+    old.reconnect()
+    old.faults.disconnect_after_pulls = None
+    report = backup_android_media(adb, old.serial, destination, lambda _p: None)
+    r.check("Running again copies only what's missing",
+            len(report.by("already there")) == 3 and not report.by("failed"))
+    r.check("Folders kept; thumbnails, trash and app data left out",
+            (destination / "Music" / "Some Artist" / "First Album" / "01 Opening.mp3").is_file()
+            and not any(p.name.startswith(".") for p in destination.rglob("*"))
+            and not (destination / "Android").exists())
+    r.check("The phone was only read", old.pushes == 0)
+
+    phone = sim.android
+    apps = AndroidAppsService(lambda: sim.adb)
+    saved = apps.backup_apks(phone.serial, [AppInfo("com.spotify.music", "Spotify", "9010")],
+                             root / "apks", lambda _p: None)
+    r.check("APK backup includes every split APK",
+            saved.by("copied") and len(list((root / "apks").rglob("*.apk"))) == 2)
+    existing = root / "whatsapp.apk"
+    existing.write_bytes(b"PKcom.whatsapp\n")
+    fresh = root / "fresh.apk"
+    fresh.write_bytes(b"PKcom.example.fresh\n")
+    r.check("Installing an app that's already there changes nothing",
+            apps.install(phone.serial, [existing], user_confirmed=True)
+            is INSTALL_ERRORS["INSTALL_FAILED_ALREADY_EXISTS"])
+    r.check("A new app installs after confirming",
+            apps.install(phone.serial, [fresh], user_confirmed=True) is INSTALL_DONE)
+    shot = apps.screenshot(phone.serial, root / "shots")
+    r.check("Screenshot saved on the PC, nothing left on the phone",
+            shot.read_bytes().startswith(b"\x89PNG") and not phone.files())
+    _no_destructive_commands(sim, r)
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -1145,6 +1214,7 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_device_info,
     scenario_iphone_files,
     scenario_android_files_and_apps,
+    scenario_backups_apks_screenshots,
 ]
 
 
