@@ -39,7 +39,9 @@ the app must be simple, safe, and must never lose or delete data.
   No Qt imports here, so it can be unit-tested.
 - `src/phonebridge/ui/`: PySide6 screens. Long work runs in worker threads, never on the
   GUI thread.
-- `src/phonebridge/errors.py`: every user-facing error message lives here.
+- `src/phonebridge/domain/`: pure data and every user-facing message (`guidance.py`).
+- `src/phonebridge/backup/`: reading iPhone backups (Manifest.db, encrypted or not). No Qt.
+- `src/phonebridge/services/`: use cases (device monitoring, creating backups). No Qt.
 - `tests/`: pytest. Device access is faked (fake ADB runner, mocked pymobiledevice3).
 
 ## Working agreement

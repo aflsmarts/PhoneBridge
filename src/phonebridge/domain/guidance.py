@@ -192,3 +192,55 @@ WRONG_BACKUP_PASSWORD = Guidance(
         "without erasing your data, but it does reset Wi-Fi passwords and wallpaper.",
     ),
 )
+
+NOT_ENOUGH_PC_SPACE = Guidance(
+    title="Your PC may not have enough free space",
+    message=(
+        "The iPhone backup needs room on this PC. PhoneBridge estimates from how full the "
+        "iPhone is, so the real backup is usually smaller."
+    ),
+    steps=(
+        "Choose a folder on a drive with more free space (an external drive works), or",
+        "Free up space on this PC, or",
+        "Start anyway if you know the backup will be smaller.",
+    ),
+)
+
+BACKUP_INTERRUPTED = Guidance(
+    title="The backup was interrupted",
+    message=(
+        "The connection to the iPhone was lost. Nothing is lost: the next backup carries on "
+        "from where this one stopped."
+    ),
+    steps=(
+        "Check the cable is firmly plugged in and the iPhone is unlocked.",
+        "Click \"Resume backup\".",
+    ),
+)
+
+BACKUP_FAILED = Guidance(
+    title="The backup didn't finish",
+    message="The iPhone stopped the backup. Details are in the log file.",
+    steps=(
+        "Unlock the iPhone and keep it unlocked during the backup. It may ask for its passcode.",
+        "Make sure the iPhone isn't also backing up to iCloud right now.",
+        "Click \"Resume backup\". If it keeps failing, restart the iPhone and try again.",
+    ),
+)
+
+BACKUP_PASSWORD_NEEDED = Guidance(
+    title="Enter your backup password",
+    message=(
+        "Your iPhone encrypts its backups. PhoneBridge needs the backup password to read "
+        "this one. It's used only while PhoneBridge is open and is never saved."
+    ),
+)
+
+NOT_A_BACKUP = Guidance(
+    title="That folder isn't an iPhone backup",
+    message=(
+        "Choose the folder that contains Manifest.db and Manifest.plist. iTunes and Apple "
+        "Devices keep backups in %APPDATA%\\Apple Computer\\MobileSync\\Backup or "
+        "%USERPROFILE%\\Apple\\MobileSync\\Backup."
+    ),
+)

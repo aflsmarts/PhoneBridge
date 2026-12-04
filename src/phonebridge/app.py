@@ -14,8 +14,11 @@ from phonebridge.devices.adb import Adb
 from phonebridge.devices.adb_setup import find_adb
 from phonebridge.devices.android import AndroidDetector
 from phonebridge.devices.iphone import IPhoneDetector
+from phonebridge.devices.iphone_backup import PyMobileDeviceBackupBackend
 from phonebridge.logging_setup import setup_logging
-from phonebridge.services.device_monitor import DeviceMonitor
+from phonebridge.paths import default_work_dir
+from phonebridge.services.backup_service import BackupService
+from phonebridge.services.device_monitor import DeviceMonitor, Readiness
 
 log = logging.getLogger(__name__)
 
@@ -40,10 +43,14 @@ def build_monitor() -> DeviceMonitor:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
     from phonebridge.ui import theme
-    from phonebridge.ui.main_window import MainWindow
+    from phonebridge.ui.dialogs import ask_password
+    from phonebridge.ui.main_window import STEP_BACKUP, MainWindow
+    from phonebridge.ui.screens.backup import BackupFlow, BackupFlowHooks
     from phonebridge.ui.workers import AdbDownloader, DevicePoller
 
     log_path = setup_logging()
@@ -58,7 +65,41 @@ def main(argv: list[str] | None = None) -> int:
     poller = DevicePoller(build_monitor())
     poller.snapshot.connect(window.show_snapshot)
     window.connect_screen.check_again.connect(poller.poll_now)
-    window.on_close(poller.shutdown)
+
+    def choose_folder(title: str) -> Path | None:
+        chosen = QFileDialog.getExistingDirectory(window, title)
+        return Path(chosen) if chosen else None
+
+    def confirm(title: str, text: str) -> bool:
+        answer = QMessageBox.question(window, title, text)
+        return answer == QMessageBox.StandardButton.Yes
+
+    backup_flow = BackupFlow(
+        window.backup_screen,
+        BackupService(PyMobileDeviceBackupBackend(), default_work_dir()),
+        BackupFlowHooks(
+            ask_password=lambda error: ask_password(window, error),
+            choose_folder=choose_folder,
+            confirm=confirm,
+            set_device_polling=lambda on: poller.resume() if on else poller.pause(),
+        ),
+    )
+    backup_flow.finished.connect(lambda _opened: window.show_coming_next())
+
+    def go_to_backup() -> None:
+        snapshot = window.connect_screen.snapshot
+        if snapshot is None or snapshot.readiness is not Readiness.READY or snapshot.iphone is None:
+            return
+        window.go_to(STEP_BACKUP)
+        backup_flow.begin(snapshot.iphone)
+
+    window.connect_screen.continue_clicked.connect(go_to_backup)
+
+    def shutdown() -> None:
+        poller.shutdown()
+        backup_flow.close()
+
+    window.on_close(shutdown)
 
     downloader: AdbDownloader | None = None
 
