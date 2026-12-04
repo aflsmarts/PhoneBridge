@@ -77,6 +77,11 @@ class DemoEnvironment:
         self.root = root or Path(tempfile.mkdtemp(prefix="phonebridge-demo-"))
         self.work_dir = self.root / "work"
         self.old_iphone = SimulatedIPhone(encrypted=options.encrypted)
+        from phonebridge.simulator.iphone_files import SimulatedIPhoneFiles
+
+        self.iphone_files = SimulatedIPhoneFiles(self.root / "iphone-apps")
+        (self.iphone_files.folder("org.videolan.vlc-ios") / "Holiday clip.mp4").write_bytes(
+            b"\x00\x00\x00\x18ftypmp42" + b"v" * 250_000)
         self.new_iphone = None
         # Detector plus backup and restore backend for every simulated iPhone.
         self.iphone: SimulatedIPhone | IPhoneHub = self.old_iphone
