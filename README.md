@@ -10,9 +10,9 @@ either phone.
 > Android to Android moves photos, files, music, recordings and phone contacts. iPhone to
 > iPhone backs up the old iPhone and guides Quick Start, or restores the backup onto a new
 > iPhone that isn't set up yet. There is a Windows installer. Version 2 (the phone toolkit)
-> is under way: Device info, Files on iPhone, Files on Android, Apps, Backups,
-> Preinstalled apps (Android), Troubleshoot, Connection doctor, Screen and PC clean-up are
-> in.
+> is built: Device info, Files on iPhone, Files on Android, Apps, Backups, Preinstalled
+> apps (Android), Troubleshoot, Connection doctor, Screen, PC clean-up, Diagnostics,
+> Security and network, and Android extras.
 
 ## Installing on Windows
 
@@ -303,6 +303,11 @@ it can help, there's a fix button:
 - **iPhone stuck in recovery mode:** "Start the iPhone normally" turns auto-boot on and
   restarts it. Nothing is restored or erased. It needs Apple's recovery-mode driver, so it
   may not work on every PC.
+- **Android stuck on the bootloader screen:** "Restart the Android phone normally" sends
+  `fastboot reboot`, after you confirm. That's the only fastboot command PhoneBridge can
+  send (`devices/fastboot.py` refuses everything else): no flashing, unlocking or erasing.
+  It uses the `fastboot` that comes with Google's platform-tools, next to adb. On Windows
+  the phone may need its maker's USB driver in bootloader mode.
 
 ### Troubleshoot
 
@@ -348,6 +353,65 @@ Works on copies on the PC, never on a phone.
   spaces and country codes), an email, or the same full name. Every distinct line is kept,
   including fields PhoneBridge doesn't know. It writes `<name> (cleaned).vcf` next to the
   original, which isn't changed.
+
+### Diagnostics
+
+- **Panic analyser (iPhone):** copies the crash reports (they stay on the phone) and reads
+  each `panic-full` file. Known patterns are matched, for example `Missing sensor(s): mic1`
+  (charging-port flex), `Prs0` (barometer), `TG0B` (battery), thermalmonitord timeouts,
+  NAND, baseband and AOP entries. *Limit:* a match is a strong hint, not proof, so each one
+  says "Likely" or "Possible" with the line it's based on. "Analyse a folder on the PC"
+  works on reports copied earlier.
+- **Live system log (iPhone):** streams the iPhone's syslog over USB (no Developer Mode
+  needed), with a filter and Save. Same privacy warning as the other logs.
+- **Charging, cable and port:** iPhone current, voltage and the charger it reports (from
+  AppleSmartBattery); Android `dumpsys battery` plus `current_now` / `voltage_now` where
+  shown. *Limits:* plugged into the PC it measures the PC's port and the cable, not a wall
+  charger; fast charging only shows as the reported wattage; a current in unclear units is
+  shown as "not available on this phone" instead of a wrong number; USB link speed isn't
+  shown because Windows can't read it reliably.
+- **Hardware check:** Android sensor list and latest readings, a vibration test, full-screen
+  colour pictures added to a "PhoneBridge colour test" album (add-only), and a touch test
+  that turns on "Pointer location" only after you confirm and turns it off again when you
+  stop or leave the phone. iPhone (and the speaker, mic and camera on both) is a guided
+  checklist with Works / Problem ticks you can save.
+- **Battery and storage over time:** a snapshot per phone is saved on the PC each time you
+  look at it in the toolkit (at most every 10 minutes) and charted: battery health, charge
+  and free storage, each in its own chart, with a table view.
+
+### Security and network
+
+Read-only on both phones.
+
+- **Origin and security (iPhone):** the model number's first letter (M new retail,
+  F refurbished, N Apple replacement, P engraved), the region it was sold for, whether an
+  organisation supervises or manages it, and any configuration profiles. *Limit:* Find My
+  / Activation Lock and carrier lock can't be read reliably over USB, so the tab shows
+  where to check them in Settings instead of guessing.
+- **Spyware and adware check (Android):** lists apps with device admin, accessibility,
+  notification access, display over other apps or install unknown apps. Common expected
+  holders (Google Play services, the launcher, TalkBack) are shown but not flagged. Each
+  flag says where to review it in Settings. Nothing is turned off or removed.
+- **Network, mobile signal and SIM:** on Android, SIM state, carrier, signal in dBm
+  (RSRP on LTE/5G) from `dumpsys telephony.registry`, Wi-Fi name, band, signal and link
+  speed from `dumpsys wifi`, and a ping and DNS check. *Limit:* an iPhone only shares SIM
+  state and carrier over USB, so signal and Wi-Fi show as not available, and the tab says
+  why.
+
+### Android extras
+
+- **Bug report:** `adb bugreport` saved as a zip in `Documents\PhoneBridge logs`, after a
+  warning that it holds a lot of personal information. Android also keeps its own copy, as
+  it does for every bug report; PhoneBridge can't delete it (that would need `rm`).
+- **Record the screen** (5 s to 3 min): `screenrecord --output-format=h264` streamed through
+  `exec-out` straight to the PC, then remuxed to MP4 with the bundled ffmpeg, so nothing is
+  saved on the phone. Without ffmpeg the raw `.h264` file is kept (VLC plays it). *Limit:*
+  phones that can't stream it (Android 7 and older, some makers) are told to use the
+  phone's own recorder or scrcpy.
+- **ADB over Wi-Fi** (off by default, confirmed first): `adb tcpip 5555` and `connect`, or
+  Android 11+ Wireless debugging with a pairing code. It leaves a debugging port open on
+  your network until the phone restarts, so there's a "Back to USB only" button
+  (`adb usb` + `disconnect`), and PhoneBridge closes it again when you quit.
 
 ## Setting up a Windows PC to run it from source
 
@@ -535,6 +599,19 @@ contacts and gallery apps. Before a release, test these on real devices:
   on iOS 15/16 with the developer image and on iOS 17/18 (expected to fail without a
   tunnel, which should show the "may not work" message). The PDF report opening in Edge and
   Acrobat. Contacts cleanup on exports from iCloud, Google Contacts and Samsung.
+- Diagnostics: real panic-full files from iPhones with a faulty charging flex and battery;
+  AppleSmartBattery `InstantAmperage` / `AdapterDetails` on iOS 16 to 18; `current_now`
+  units on Samsung, Xiaomi and Pixel; `dumpsys sensorservice` on Android 8 to 15; `cmd
+  vibrator` / `vibrator_manager`; Pointer location on and off on Samsung.
+- Security and network: the iPhone management state on a supervised (school or company)
+  iPhone; carrier bundle names on a few carriers; `cmd appops query-op` output on Android 8
+  to 15 (older phones print nothing, which shows as "none"); `dumpsys telephony.registry`
+  and `dumpsys wifi` on Samsung, Xiaomi and Pixel, and on a phone with no SIM.
+- Android extras: `adb bugreport` on Android 7+ (zip) and older (text); screen recording on
+  Android 8 to 15 and the MP4 remux with the bundled ffmpeg; ADB over Wi-Fi with `tcpip`
+  and with Android 11+ pairing, Windows Firewall's prompt, and "Back to USB only";
+  `fastboot reboot` from the bootloader on a Pixel and a Samsung (Download mode isn't
+  fastboot, so a Samsung there isn't found, which should show the "No phone found" message).
 - The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
   and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and

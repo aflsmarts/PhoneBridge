@@ -28,6 +28,8 @@ class IPhoneDiagnosticsBackend(Protocol):
 
     def exit_recovery(self) -> bool: ...
 
+    def syslog_stream(self, udid: str): ...  # An async iterator of log lines.
+
 
 class PyMobileDeviceDiagnosticsBackend:
     async def _lockdown(self, udid: str):
@@ -86,6 +88,23 @@ class PyMobileDeviceDiagnosticsBackend:
         finally:
             await lockdown.close()
         return lines
+
+    async def syslog_stream(self, udid: str):
+        """Live system log lines until the caller stops (cancels) it."""
+        from pymobiledevice3.services.syslog import SyslogService
+
+        lockdown = await self._lockdown(udid)
+        try:
+            stream = SyslogService(lockdown).watch()
+            try:
+                async for line in stream:
+                    if isinstance(line, bytes):
+                        line = line.decode("utf-8", "replace")
+                    yield line.rstrip("\n")
+            finally:
+                await stream.aclose()
+        finally:
+            await lockdown.close()
 
     def exit_recovery(self) -> bool:
         """True if an iPhone in recovery mode was found and told to start normally."""

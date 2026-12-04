@@ -113,6 +113,16 @@ class DoctorPanel(QWidget):
         self.recovery_card.content.addWidget(self.recovery_button,
                                              alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.recovery_card)
+        self.fastboot_card = Card("Android stuck on the bootloader screen?")
+        self.fastboot_card.content.addWidget(label(
+            "If the phone shows its bootloader (fastboot) screen, PhoneBridge can restart it "
+            "normally. That is all it does there: nothing is flashed, unlocked or erased. On "
+            "Windows the phone may need its maker's USB driver in this mode.", "body",
+            wrap=True))
+        self.fastboot_button = QPushButton("Restart the Android phone normally")
+        self.fastboot_card.content.addWidget(self.fastboot_button,
+                                             alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.fastboot_card)
         self.result = GuidanceBanner()
         layout.addWidget(self.result)
         layout.addStretch(1)
@@ -150,19 +160,24 @@ class DoctorPanel(QWidget):
 class DoctorFlow(QObject):
     def __init__(self, panel: DoctorPanel, doctor: ConnectionDoctor,
                  recovery: RecoveryHelpers, adb_available: Callable[[], bool],
-                 check_again: Callable[[], None], confirm: Callable[[str, str], bool]):
+                 check_again: Callable[[], None], confirm: Callable[[str, str], bool],
+                 fastboot_restart: Callable[..., Guidance] | None = None):
         super().__init__(panel)
         self.panel = panel
         self.doctor = doctor
+        self.fastboot_restart = fastboot_restart
+        panel.fastboot_card.setVisible(fastboot_restart is not None)
         self.recovery = recovery
         self.adb_available = adb_available
         self.check_again = check_again
         self.confirm = confirm
         self.findings: list[Finding] = []
-        self.runner = _Runner(self, lambda: [panel.recovery_button, panel.check_button]
+        self.runner = _Runner(self, lambda: [panel.recovery_button, panel.check_button,
+                                             panel.fastboot_button]
                               + [b for b, _f in panel.fix_buttons])
         panel.check_button.clicked.connect(self._check)
         panel.recovery_button.clicked.connect(self.leave_recovery)
+        panel.fastboot_button.clicked.connect(self.leave_fastboot)
 
     @property
     def busy(self) -> bool:
@@ -197,6 +212,17 @@ class DoctorFlow(QObject):
                             "Nothing is restored or erased. This may not work on every PC."):
             return
         self.runner.run(lambda: self.recovery.iphone_leave_recovery(user_confirmed=True),
+                        lambda g: self.panel.result.show_guidance(g, Tone.INFO),
+                        lambda e: self.panel.result.show_guidance(_error(e)))
+
+    def leave_fastboot(self) -> None:
+        restart = self.fastboot_restart
+        if restart is None or not self.confirm(
+                "Restart the Android phone normally?",
+                "PhoneBridge sends the bootloader one command: restart. Nothing is flashed, "
+                "unlocked or erased."):
+            return
+        self.runner.run(lambda: restart(user_confirmed=True),
                         lambda g: self.panel.result.show_guidance(g, Tone.INFO),
                         lambda e: self.panel.result.show_guidance(_error(e)))
 

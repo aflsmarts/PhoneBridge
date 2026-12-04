@@ -21,7 +21,7 @@ from pathlib import Path
 from phonebridge.backup.categories import SPECS, Category
 from phonebridge.backup.reader import BackupPasswordRequired
 from phonebridge.backup.session import OpenedBackup
-from phonebridge.devices.adb import Adb
+from phonebridge.devices.adb import Adb, RunResult
 from phonebridge.devices.android import AndroidDetector
 from phonebridge.devices.android_target import AndroidTarget
 from phonebridge.domain import guidance
@@ -1363,6 +1363,133 @@ def scenario_pc_cleanup_and_report(root: Path) -> ScenarioResult:
     return r
 
 
+def scenario_diagnostics(root: Path) -> ScenarioResult:
+    from datetime import datetime, timedelta
+
+    from phonebridge.services.charging import ChargingService
+    from phonebridge.services.device_info_service import DeviceInfoService, PhoneRef
+    from phonebridge.services.hardware_checks import HardwareChecks
+    from phonebridge.services.health_history import HealthHistory
+    from phonebridge.services.panic_analyser import PanicAnalyser
+
+    r = ScenarioResult("Toolkit: diagnostics", "Analyse iPhone panics, measure charging on "
+                       "both phones, run the Android hardware checks with the touch test, and "
+                       "build a battery history.")
+    iphone = SimulatedIPhone()
+    phone = SimulatedAndroid(root / "phone", serial="DIAG1")
+    adb = Adb("adb", runner=phone)
+    summary = PanicAnalyser(iphone).from_phone(iphone.udid)
+    finding = summary.findings[0]
+    r.check("The mic1 panic points to the charging-port flex, as a likelihood",
+            finding.likely and "charging-port flex" in (finding.part or "")
+            and finding.evidence == "Missing sensor(s): mic1")
+    r.check("Crash reports stay on the iPhone", len(iphone.crash_files) == 4
+            and iphone.writes == 0)
+
+    charging = ChargingService(lambda: adb, iphone)
+    android_ref = PhoneRef("android", phone.serial, "Pixel 6a")
+    r.check("Android charging current read in the right units",
+            charging.sample(android_ref).current_ma == 512)
+    phone.current_now = "850"  # Ambiguous units on some phones.
+    r.check("Unclear current shown as not available, not guessed",
+            charging.sample(android_ref).current_ma is None)
+    r.check("iPhone battery voltage read",
+            charging.sample(PhoneRef("iphone", iphone.udid, "iPhone")).voltage_mv == 3880)
+
+    hw = HardwareChecks(lambda: adb)
+    r.check("Sensors listed", len(hw.sensors(phone.serial)) == 3)
+    pictures = hw.save_colour_screens(phone.serial)
+    r.check("Colour pictures added to PhoneBridge's own folder only",
+            all("PhoneBridge colour test" in p for p in pictures)
+            and all("PhoneBridge colour test" in name for name in phone.files()))
+    hw.touch_test(phone.serial, True, user_confirmed=True)
+    hw.touch_test(phone.serial, False)
+    r.check("Touch test turns Pointer location off again",
+            phone.settings.get("pointer_location") == "0")
+
+    history = HealthHistory(root / "history")
+    info = DeviceInfoService(iphone, lambda: adb)
+    start = datetime(2026, 9, 1, 10, 0)
+    for week in range(4):
+        iphone.battery_health_percent = 90 - week
+        history.record(info.read(PhoneRef("iphone", iphone.udid, "iPhone")),
+                       start + timedelta(weeks=week))
+    snaps = history.load("iphone", iphone.udid)
+    r.check("History keeps one snapshot per visit, oldest first",
+            [s.health_percent for s in snaps] == [90, 89, 88, 87])
+    bad = [c for c in phone.shell_log if any(w in f" {c} " for w in DESTRUCTIVE_WORDS)]
+    r.check("Nothing deleted on the phone", not bad, "; ".join(bad))
+    return r
+
+
+def scenario_security_network_extras(root: Path) -> ScenarioResult:
+    from phonebridge.devices.fastboot import Fastboot
+    from phonebridge.services.android_advanced import RECORDING_UNSUPPORTED, AndroidAdvanced
+    from phonebridge.services.network_info import IPHONE_LIMIT, NetworkInfo
+    from phonebridge.services.security_audit import SecurityAudit
+
+    r = ScenarioResult("Toolkit: security, network and Android extras",
+                       "Audit a managed iPhone and an Android phone with a suspicious "
+                       "accessibility service, read network and SIM, save a bug report, record "
+                       "the screen, restart a phone from fastboot and use ADB over Wi-Fi.")
+    iphone = SimulatedIPhone(managed_by="Contoso School")
+    phone = SimulatedAndroid(root / "phone", serial="SEC1")
+    adb = Adb("adb", runner=phone)
+    audit = SecurityAudit(lambda: adb, iphone)
+    ireport = audit.iphone_report(iphone.udid)
+    r.check("Managed iPhone flagged with the organisation's name",
+            any(i.flagged and "Contoso School" in i.title for i in ireport.items))
+    r.check("Activation Lock shown as a Settings check, never guessed",
+            "Find My" in " ".join(ireport.guidance.steps))
+    r.check("Nothing written to the iPhone", iphone.writes == 0)
+    areport = audit.android_report(phone.serial)
+    flagged = [i.title for i in areport.items if i.flagged]
+    r.check("Unknown accessibility service flagged, Google Play services not",
+            "Accessibility services: 1 app(s)" in flagged
+            and not any(t.startswith("Device admin") for t in flagged), ", ".join(flagged))
+
+    net = NetworkInfo(lambda: adb, iphone)
+    report = net.android_report(phone.serial)
+    r.check("Android signal, carrier and Wi-Fi read",
+            (report.signal_dbm, report.carrier, report.wifi_band) == (-96, "EE", "5 GHz"))
+    inet = net.iphone_report(iphone.udid)
+    r.check("iPhone says signal and Wi-Fi aren't readable",
+            inet.signal_dbm is None and inet.notes == [IPHONE_LIMIT] and inet.sim == "Ready")
+
+    fastboot_calls: list[list[str]] = []
+
+    def fastboot_runner(args, timeout):
+        fastboot_calls.append(list(args[1:]))
+        return RunResult(0, "FB1\tfastboot\n", "")
+
+    advanced = AndroidAdvanced(lambda: adb, fastboot_factory=lambda _a: Fastboot(
+        "fastboot", runner=fastboot_runner))
+    bug = advanced.bugreport(phone.serial, root / "extras")
+    r.check("Bug report saved as a zip on the PC", bug.suffix == ".zip" and bug.is_file())
+    rec = advanced.record_screen(phone.serial, 10, root / "extras")
+    r.check("Screen recording streamed to the PC", rec.is_file() and phone.recordings == 1)
+    old = SimulatedAndroid(root / "old", serial="OLD1", sdk=24)
+    try:
+        AndroidAdvanced(lambda: Adb("adb", runner=old)).record_screen("OLD1", 10, root / "o")
+        unsupported = False
+    except PhoneBridgeError as exc:
+        unsupported = exc.guidance is RECORDING_UNSUPPORTED
+    r.check("Old Android told to use scrcpy instead", unsupported)
+    advanced.fastboot_restart(user_confirmed=True)
+    r.check("Fastboot only lists and restarts",
+            fastboot_calls == [["devices"], ["-s", "FB1", "reboot"]], str(fastboot_calls))
+
+    address = advanced.wifi_on(phone.serial, user_confirmed=True)
+    r.check("ADB over Wi-Fi connects after confirming", phone.wifi_connected == address)
+    advanced.wifi_off(address)
+    r.check("Back to USB only closes the port",
+            phone.tcpip_port is None and phone.wifi_connected is None)
+    bad = [c for c in phone.shell_log if any(w in f" {c} " for w in DESTRUCTIVE_WORDS)]
+    r.check("Nothing deleted or changed on the phone", not bad and not phone.package_changes,
+            "; ".join(bad))
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -1393,6 +1520,8 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_bloatware,
     scenario_troubleshooting,
     scenario_pc_cleanup_and_report,
+    scenario_diagnostics,
+    scenario_security_network_extras,
 ]
 
 

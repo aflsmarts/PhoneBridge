@@ -19,6 +19,7 @@ from phonebridge.devices.adb import (
     RunResult,
     check_shell_command_is_safe,
     is_allowed_package_change,
+    is_allowed_setting_change,
 )
 
 SDCARD = "/sdcard"
@@ -71,6 +72,16 @@ class SimulatedAndroid:
     crash_entries: list[tuple[str, str]] = field(default_factory=lambda: [
         ("data_app_crash", "com.spotify.music")] * 4 + [("data_app_anr", "com.whatsapp")])
     reboots: list[str] = field(default_factory=list)
+    settings: dict[str, str] = field(default_factory=dict)
+    recordings: int = 0
+    bugreports: int = 0
+    tcpip_port: int | None = None
+    wifi_connected: str | None = None
+    # Security audit: apps holding sensitive powers.
+    device_admins: list[str] = field(default_factory=lambda: ["com.google.android.gms"])
+    accessibility: list[str] = field(default_factory=lambda: ["com.system.update.service"])
+    vibrations: int = 0
+    current_now: str | None = "-512000"  # µA; None: the phone hides it.
     adb_restarts: int = 0
     installs: list[list[str]] = field(default_factory=list)
     screenshots: int = 0
@@ -119,6 +130,30 @@ class SimulatedAndroid:
             if self.faults.allow_after_adb_restart:
                 self.faults.unauthorized = False
             return RunResult(0, "", "")
+        if args[:1] == ["bugreport"]:
+            if not self.connected:
+                return RunResult(1, "", "error: no devices/emulators found")
+            Path(args[1]).write_bytes(b"PK\x03\x04 simulated bugreport")
+            self.bugreports += 1
+            return RunResult(0, f"Bug report copied to {args[1]}\n", "")
+        if args[:1] == ["tcpip"]:
+            self.tcpip_port = int(args[1])
+            return RunResult(0, f"restarting in TCP mode port: {args[1]}\n", "")
+        if args[:1] == ["usb"]:
+            self.tcpip_port = None
+            return RunResult(0, "restarting in USB mode\n", "")
+        if args[:1] == ["connect"]:
+            if self.tcpip_port is None:
+                return RunResult(1, f"failed to connect to {args[1]}\n", "")
+            self.wifi_connected = args[1]
+            return RunResult(0, f"connected to {args[1]}\n", "")
+        if args[:1] == ["disconnect"]:
+            self.wifi_connected = None
+            return RunResult(0, f"disconnected {args[1]}\n", "")
+        if args[:1] == ["pair"]:
+            ok = args[2] == "123456"
+            return RunResult(0 if ok else 1, f"Successfully paired to {args[1]}\n" if ok
+                             else "Failed: Wrong password or connection was dropped.\n", "")
         if args[:1] == ["reboot"]:
             if not self.connected:
                 return RunResult(1, "", "error: no devices/emulators found")
@@ -143,6 +178,10 @@ class SimulatedAndroid:
             return self._install([Path(a) for a in args[1:]])
         if args[:1] == ["shell"]:
             command = args[1]
+            if is_allowed_setting_change(command):  # The touch test's exception.
+                self.shell_log.append(command)
+                self.settings["pointer_location"] = command[-1]
+                return RunResult(0, "", "")
             if is_allowed_package_change(command):  # The bloatware remover's exception.
                 self.shell_log.append(command)
                 return self._package_change(command.split(" "))
@@ -210,6 +249,12 @@ class SimulatedAndroid:
             Image.new("RGB", (108, 240), (40, 90, 200)).save(out, "PNG")
             self.screenshots += 1
             return 0, out.getvalue(), ""
+        if args[:2] == ["exec-out", "screenrecord"]:
+            if self.sdk < 26:
+                return 0, b"Unknown option: --output-format\nUsage: screenrecord [options]", ""
+            self.recordings += 1
+            # An H.264 stream starts with an Annex B start code and SPS.
+            return 0, b"\x00\x00\x00\x01\x67\x42\x00\x1f" + b"\x00" * 4096, ""
         return 1, b"", f"unsupported: {args}"
 
     def _push(self, local: Path, remote: str) -> RunResult:
@@ -294,6 +339,7 @@ class SimulatedAndroid:
             props = {
                 "ro.product.manufacturer": self.manufacturer, "ro.product.model": self.model,
                 "ro.build.version.release": self.release, "ro.build.version.sdk": str(self.sdk),
+                "gsm.sim.state": "READY", "gsm.operator.alpha": "EE",
             }
             return RunResult(0, "".join(f"[{k}]: [{v}]\n" for k, v in props.items()), "")
         if program == "df":
@@ -346,6 +392,61 @@ class SimulatedAndroid:
                     "com.android.chrome": 10012}
             return RunResult(0, "".join(f"package:{p} uid:{uids.get(p, 10500 + i)}\n"
                                         for i, (p, _v, _s) in enumerate(self.packages)), "")
+        if program == "dumpsys" and words[1:2] == ["sensorservice"]:
+            return RunResult(0, "Sensor Device:\nTotal 3 h/w sensors, 3 running\n"
+                                "Sensor List:\n"
+                                "0x0000000b) LSM6DSO Accelerometer | STMicro | ver: 1 | type: "
+                                "android.sensor.accelerometer(1) | perm: n/a | flags: 0x0\n"
+                                "0x0000000c) TMD3702 Proximity | AMS | ver: 1 | type: "
+                                "android.sensor.proximity(8) | perm: n/a | flags: 0x3\n"
+                                "0x0000000d) TMD3702 Light | AMS | ver: 1 | type: "
+                                "android.sensor.light(5) | perm: n/a | flags: 0x2\n"
+                                "Recent Sensor events:\n"
+                                "LSM6DSO Accelerometer: last 2 events\n"
+                                "\t 1 (ts=1.2, wall=10:00:00.100) 0.12, 9.79, 0.31, \n"
+                                "\t 2 (ts=1.3, wall=10:00:00.200) 0.11, 9.80, 0.30, \n"
+                                "TMD3702 Light: last 1 events\n"
+                                "\t 1 (ts=1.4, wall=10:00:00.300) 212.00, \n", "")
+        if program == "cmd" and words[1:2] in (["vibrator"], ["vibrator_manager"]):
+            self.vibrations += 1
+            return RunResult(0, "", "")
+        if program == "cat" and words[-1].endswith(("/current_now", "/voltage_now")):
+            if words[-1].endswith("current_now"):
+                if self.current_now is None:
+                    return RunResult(1, "", "Permission denied")
+                return RunResult(0, self.current_now + "\n", "")
+            return RunResult(0, "4012000\n", "")
+        if program == "ip" and words[-1] == "wlan0":
+            return RunResult(0, "30: wlan0: <BROADCAST,UP> mtu 1500\n"
+                                "    inet 192.168.1.42/24 brd 192.168.1.255 scope global wlan0\n",
+                             "")
+        if program == "dumpsys" and words[1:2] == ["device_policy"]:
+            return RunResult(0, "Current Device Policy Manager state:\n" + "".join(
+                f"    Admin: ComponentInfo{{{p}/{p}.AdminReceiver}}\n"
+                for p in self.device_admins), "")
+        if program == "settings" and words[1:3] == ["get", "secure"]:
+            if words[3] == "enabled_accessibility_services":
+                return RunResult(0, ":".join(f"{p}/.Service" for p in self.accessibility)
+                                 or "null", "")
+            return RunResult(0, "com.google.android.gms/.NotificationListener\n", "")
+        if program == "cmd" and words[1:3] == ["appops", "query-op"]:
+            if words[-2] == "SYSTEM_ALERT_WINDOW":
+                return RunResult(0, "com.facebook.orca\ncom.system.update.service\n", "")
+            return RunResult(0, "com.android.chrome\n", "")
+        if program == "dumpsys" and words[1:2] == ["telephony.registry"]:
+            return RunResult(0, "  mServiceState=0 0 home EE EE 23430 mOperatorAlphaLong=EE, "
+                                "mDataNetworkType=LTE\n  mSignalStrength=SignalStrength:{"
+                                "mLte=CellSignalStrengthLte: rssi=-67 rsrp=-96 rsrq=-10 "
+                                "rssnr=12 level=3}\n", "")
+        if program == "dumpsys" and words[1:2] == ["wifi"]:
+            return RunResult(0, "Wi-Fi is enabled\nmWifiInfo SSID: \"Home\", BSSID: "
+                                "aa:bb:cc:dd:ee:ff, RSSI: -58, Link speed: 433Mbps, Tx Link "
+                                "speed: 433Mbps, Frequency: 5180MHz, Net ID: 3\n", "")
+        if program == "ping":
+            if words[-1] == "dns.google":
+                return RunResult(0, "PING dns.google (8.8.8.8) 56(84) bytes of data.\n", "")
+            return RunResult(0, "3 packets transmitted, 3 received, 0% packet loss\n"
+                                "rtt min/avg/max/mdev = 11.2/14.7/19.0/3.2 ms\n", "")
         if program == "logcat":
             assert "-d" in words, "logcat must only be dumped"
             return RunResult(0, "--------- beginning of main\n"
@@ -453,10 +554,13 @@ class UsbHub:
                 lines += [line for line in out[1:] if line.strip()]
             return RunResult(0, "List of devices attached\n" + "".join(f"{x}\n" for x in lines) + "\n", "")
         if args[1:2] == ["-s"]:
-            phone = self.phones.get(args[2])
+            phone = self.phones.get(args[2]) or next(
+                (p for p in self.phones.values() if p.wifi_connected == args[2]), None)
             if phone is None:
                 return RunResult(1, "", f"error: device '{args[2]}' not found")
             return phone(args, timeout)
+        if args[1:2] in (["connect"], ["pair"], ["disconnect"]):
+            return next(iter(self.phones.values()))(args, timeout)
         if args[1:] in (["start-server"], ["kill-server"]):
             for phone in self.phones.values():
                 phone(args, timeout)

@@ -243,18 +243,9 @@ def cached_library() -> list[SampleFile]:
 
 
 def simulated_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
-    """A plain one-colour PNG, made without Qt or Pillow."""
-    import struct
-    import zlib
+    from phonebridge.domain.png import solid_png
 
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return (struct.pack(">I", len(data)) + kind + data
-                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
-
-    row = b"\x00" + bytes(rgb) * width
-    return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b""))
+    return solid_png(width, height, rgb)
 
 
 # --- Backup backend ---------------------------------------------------------------------
@@ -348,7 +339,9 @@ class SimulatedIPhone:
                     "MarketingName": self.model, "ProductVersion": self.ios_version,
                     "BuildVersion": "22B83", "SerialNumber": "F2LSIMULATED",
                     "ModelNumber": "MLPF3", "RegionInfo": "B/A",
-                    "InternationalMobileEquipmentIdentity": "356789104512345"},
+                    "InternationalMobileEquipmentIdentity": "356789104512345",
+                    "SIMStatus": self.sim_status,
+                    "CarrierBundleInfoArray": [{"CFBundleIdentifier": "com.apple.EE_uk"}]},
             disk={"TotalDiskCapacity": 128 * 10**9,
                   "TotalDataAvailable": 128 * 10**9 - self.used_bytes - 12 * 10**9},
             battery={"BatteryCurrentCapacity": self.battery_level, "BatteryIsCharging": True,
@@ -406,6 +399,28 @@ class SimulatedIPhone:
                  for n in range(int(max(1, min(seconds, 60))) * 3)]
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return len(lines)
+
+    async def syslog_stream(self, udid: str):
+        import asyncio
+
+        n = 0
+        while self.connected:
+            n += 1
+            process = ("SpringBoard[58]", "backboardd[71]", "locationd[90]")[n % 3]
+            yield f"Nov 30 10:{n // 60 % 60:02d}:{n % 60:02d} iPhone {process} <Notice>: line {n}"
+            await asyncio.sleep(0.02)
+        raise ConnectionTerminatedError("Simulated: iPhone unplugged")
+
+    managed_by: str | None = None  # An organisation, for a supervised / MDM iPhone.
+    sim_status: str = "kCTSIMSupportSIMStatusReady"
+
+    async def management(self, udid: str) -> tuple[dict, list[str]]:
+        if not self.connected:
+            raise ConnectionTerminatedError("Simulated: iPhone not connected")
+        if self.managed_by:
+            return ({"IsSupervised": True, "OrganizationName": self.managed_by,
+                     "ConfigurationWasApplied": True}, [f"{self.managed_by} MDM"])
+        return {"IsSupervised": False}, []
 
     screenshots_available: bool = True  # False: no developer image / Developer Mode.
 
@@ -493,6 +508,12 @@ class IPhoneHub:
 
     async def screenshot(self, udid: str) -> bytes:
         return await self._phone(udid).screenshot(udid)
+
+    def syslog_stream(self, udid: str):
+        return self._phone(udid).syslog_stream(udid)
+
+    async def management(self, udid: str):
+        return await self._phone(udid).management(udid)
 
 
 NEW_IPHONE_UDID = "00008120-SIMULATEDNEW1"

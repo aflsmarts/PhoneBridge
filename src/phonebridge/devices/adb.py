@@ -74,6 +74,15 @@ _FORBIDDEN_COMMANDS = {
 _FORBIDDEN_PM = {"uninstall", "clear", "disable", "disable-user", "hide", "reset-permissions"}
 _OPERATOR_CHARS = ";&|()<>`"
 EXEC_OUT_ALLOWED = frozenset({"screencap -p"})
+# Screen recording streamed to the PC (nothing saved on the phone), up to 3 minutes.
+_SCREENRECORD = re.compile(r"^screenrecord --output-format=h264 --time-limit (\d{1,3}) -$")
+
+
+def exec_out_allowed(command: str) -> bool:
+    if command in EXEC_OUT_ALLOWED:
+        return True
+    match = _SCREENRECORD.match(command)
+    return bool(match) and 1 <= int(match.group(1)) <= 180
 
 # The one narrow exception to "no uninstall/disable" (Version 2, item 5: the opt-in Android
 # bloatware remover). Only these exact forms, for one package at a time, for user 0 only.
@@ -94,6 +103,15 @@ def package_change_command(action: str, package: str) -> str:
     if not PACKAGE_NAME.match(package):
         raise UnsafeCommandError(f"Not a package name: {package!r}")
     return PACKAGE_CHANGES[action].format(package=package)
+
+
+# The one setting PhoneBridge may change (Version 2, item 7: the touch test), on and off
+# again, only through :meth:`Adb.set_pointer_location` after the user confirms.
+POINTER_LOCATION = "settings put system pointer_location {value}"
+
+
+def is_allowed_setting_change(command: str) -> bool:
+    return command in (POINTER_LOCATION.format(value=0), POINTER_LOCATION.format(value=1))
 
 
 def is_allowed_package_change(command: str) -> bool:
@@ -150,6 +168,8 @@ def check_shell_command_is_safe(command: str) -> None:
             raise UnsafeCommandError(f"Refusing to run package command: {command!r}")
         if program == "content" and len(words) > 1 and words[1] in {"delete", "update", "insert"}:
             raise UnsafeCommandError(f"Refusing to change content providers: {command!r}")
+        if program == "settings" and len(words) > 1 and words[1] in {"put", "delete", "reset"}:
+            raise UnsafeCommandError(f"Refusing to change phone settings: {command!r}")
         if program == "logcat" and any(w in {"-c", "--clear", "-C"} for w in words[1:]):
             raise UnsafeCommandError(f"Refusing to clear the phone's logs: {command!r}")
         if program == "find" and any(w in {"-delete", "-exec", "-execdir", "-ok"} for w in words):
@@ -266,7 +286,7 @@ class Adb:
     def exec_out(self, serial: str, command: str, timeout: float = 60) -> bytes:
         """Stream a read-only command's raw output straight to the PC (nothing is left on
         the phone). Only the commands in :data:`EXEC_OUT_ALLOWED` can run."""
-        if command not in EXEC_OUT_ALLOWED:
+        if not exec_out_allowed(command):
             raise UnsafeCommandError(f"Refusing exec-out {command!r}")
         binary = getattr(self._run, "binary", None) or subprocess_binary_runner
         cmd = [self.adb_path, "-s", serial, "exec-out", *command.split()]
@@ -306,6 +326,15 @@ class Adb:
         log.info("Package change on %s: %s", serial, command)
         return self.run("shell", command, serial=serial, timeout=60)
 
+    def set_pointer_location(self, serial: str, on: bool, *, user_confirmed: bool) -> RunResult:
+        """Turns Android's "Pointer location" developer overlay on or off for the touch
+        test. Turning it on needs confirmation; turning it off never does."""
+        if on and not user_confirmed:
+            raise PermissionError("Turning on Pointer location needs the user's confirmation")
+        command = POINTER_LOCATION.format(value=1 if on else 0)
+        log.info("Pointer location %s on %s", "on" if on else "off", serial)
+        return self.run("shell", command, serial=serial, timeout=20)
+
     REBOOT_MODES = frozenset({"recovery", "bootloader"})
 
     def reboot_into(self, serial: str, mode: str, *, user_confirmed: bool) -> RunResult:
@@ -323,6 +352,38 @@ class Adb:
         again if they hadn't been allowed."""
         self.run("kill-server", timeout=30)
         self.start_server()
+
+    def bugreport(self, serial: str, destination: Path, timeout: float = 900) -> RunResult:
+        """``adb bugreport`` saved as a zip on the PC (read-only for the phone's data)."""
+        return self.run("bugreport", str(destination), serial=serial, timeout=timeout)
+
+    # ADB over Wi-Fi (opt-in; see services/android_advanced.py) -----------------------------
+
+    _HOST_PORT = re.compile(r"^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$")
+
+    def tcpip(self, serial: str, port: int = 5555) -> RunResult:
+        if not 1024 <= port <= 65535:
+            raise UnsafeCommandError("Bad port")
+        return self.run("tcpip", str(port), serial=serial, timeout=30)
+
+    def connect(self, host_port: str) -> RunResult:
+        if not self._HOST_PORT.match(host_port):
+            raise UnsafeCommandError(f"Not an address: {host_port!r}")
+        return self.run("connect", host_port, timeout=30)
+
+    def pair(self, host_port: str, code: str) -> RunResult:
+        if not self._HOST_PORT.match(host_port) or not re.fullmatch(r"\d{6}", code):
+            raise UnsafeCommandError("Pairing needs an address and a 6-digit code")
+        return self.run("pair", host_port, code, timeout=30)
+
+    def usb_only(self, serial: str) -> RunResult:
+        """Puts the phone's ADB back to USB only (closes the network port)."""
+        return self.run("usb", serial=serial, timeout=30)
+
+    def disconnect(self, host_port: str) -> RunResult:
+        if not self._HOST_PORT.match(host_port):
+            raise UnsafeCommandError(f"Not an address: {host_port!r}")
+        return self.run("disconnect", host_port, timeout=30)
 
     def getprops(self, serial: str) -> dict[str, str]:
         result = self.shell(serial, "getprop")
