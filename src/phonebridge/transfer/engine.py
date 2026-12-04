@@ -176,9 +176,11 @@ class TransferEngine:
 
         try:
             local = item.prepare(self.staging_dir)
+        except DeviceDisconnected:
+            raise  # The *source* phone was unplugged: stop and let the user resume.
         except Exception as exc:  # noqa: BLE001 - one bad file mustn't stop the rest
             log.warning("Couldn't prepare %s: %s", item.label, exc)
-            return self._result(item, ItemStatus.FAILED, f"Couldn't read it from the backup ({exc})")
+            return self._result(item, ItemStatus.FAILED, f"Couldn't read the original ({exc})")
 
         try:
             return self._push_verified(item, local, previous)

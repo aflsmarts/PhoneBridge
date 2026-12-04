@@ -145,6 +145,64 @@ testing in the PR.
        PC, never on a phone. Duplicates are moved to a review folder after the user
        confirms, not deleted. Contacts cleanup writes a new merged .vcf and keeps the
        original.
+  7. **Diagnostics and maintenance additions** (owner asked, 2026-12-01). "Limit" says
+     plainly what can't be done reliably over USB from Windows.
+     - **iPhone panic analyser.** Parses `panic-full-*.ips` from the copied crash reports
+       (copied only, never cleared). It reads the panic string, for example missing sensors
+       such as `mic1` or `Prs0`, a thermalmonitord watchdog timeout, or NAND, baseband or
+       thermal entries. *Limit:* mapping a panic to a part is a well-known pattern match,
+       not proof. Show it as "likely: charging-port flex" with the evidence line, never as
+       certain.
+     - **Live iPhone syslog** (pymobiledevice3 syslog / os_trace relay over USB). Works on
+       Windows without Developer Mode. Same warning as logcat: logs can hold personal data.
+     - **Charging and cable/port telemetry.** iPhone: battery current, voltage, adapter
+       watts and description from the diagnostics IORegistry (AppleSmartBattery). Android:
+       `dumpsys battery` (max charging current and voltage), plus `current_now` and
+       `voltage_now` where the phone exposes them. *Limits:*
+       - While it's plugged into the PC, the phone charges from the PC's USB port, so this
+         tests the cable and port, not a wall charger.
+       - Fast-charge negotiation only shows as the adapter wattage the phone reports.
+       - Many Android phones hide `current_now` or report it in odd units, so show "not
+         available on this phone" rather than a wrong number.
+       - The USB link speed can't be read reliably per device from Windows, so it's left
+         out.
+     - **Hardware and sensor test checklist.**
+       - Android: live sensor list and readings from `dumpsys sensorservice`, and a
+         vibration test (`cmd vibrator`). Full-screen colour tests use images saved to
+         PhoneBridge's own folder (add-only). The touch test turns on "Pointer location"
+         only after the user confirms, and turns it off again afterwards.
+       - iPhone: nothing can be shown on the screen or read from the sensors over USB, so it
+         is a guided manual checklist with pass/fail ticks.
+       - Speaker, microphone and camera checks are guided manual steps on both phones.
+     - **Security, origin and authenticity audit.**
+       - iPhone, reliable: the model number (prefix M = new retail, F = Apple refurbished,
+         N = Apple replacement, P = personalised/engraved), the region code, and
+         supervised/MDM state (cloud configuration).
+       - iPhone, *limit:* Find My / Activation Lock and carrier lock can't be read reliably
+         over USB. Show the Settings steps to check them (General > About > Carrier Lock),
+         never a guess.
+       - Android adware/spyware audit: lists apps holding device admin, accessibility
+         services, draw-over-other-apps or install-unknown-apps. It only flags them, with
+         the steps to review each in Settings. It never disables or removes anything.
+     - **Network, cellular and SIM.**
+       - Android: signal (RSRP/dBm) from `dumpsys telephony.registry`, Wi-Fi band, RSSI and
+         link speed from `dumpsys wifi`, SIM state, and read-only checks (DNS, ping).
+       - iPhone, *limit:* only SIM presence and carrier name are readable over USB. Signal
+         strength and Wi-Fi RSSI aren't, so say so.
+     - **Battery and storage history.** Timestamped snapshots per phone are saved on the
+       PC and charted over time.
+     - **Android bugreport and screen recording.**
+       - `adb bugreport` is saved as a zip on the PC. It holds personal data, so warn first.
+       - Screen recording streams `screenrecord --output-format=h264 -` through exec-out to
+         the PC and is remuxed to MP4 with the bundled ffmpeg, so nothing is left on the
+         phone (deleting a temp file would need `rm`). *Limit:* where a phone doesn't
+         support streaming output, record with scrcpy instead.
+     - **Extra Android recovery modes.**
+       - Reboot to bootloader/fastboot, reboot only. The only fastboot command PhoneBridge
+         may send is `fastboot reboot`: no flashing, unlocking or erasing.
+       - ADB over Wi-Fi toggle: `adb tcpip` + `connect`, or Android 11+ pairing. It leaves
+         a debugging port open on the network until the phone reboots, so it's off by
+         default, needs confirming, and has a one-click "back to USB only" (`adb usb`).
   - **Out of scope:**
     - Genuine-parts verification: there are no factory records to check against. Only
       what the phone itself reports is shown.

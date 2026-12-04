@@ -290,7 +290,7 @@ class StepSidebar(QFrame):
         layout.setSpacing(theme.SPACE_1)
         brand = QLabel("PhoneBridge")
         brand.setObjectName("Brand")
-        tagline = QLabel("iPhone to Android, safely")
+        tagline = QLabel("Move to a new phone, safely")
         tagline.setObjectName("BrandTagline")
         layout.addWidget(brand)
         layout.addWidget(tagline)
@@ -305,6 +305,10 @@ class StepSidebar(QFrame):
         self.footer = label("Nothing is ever deleted from either phone.", "caption", wrap=True)
         layout.addWidget(self.footer)
         self.set_current(0)
+
+    def set_step_name(self, index: int, name: str) -> None:
+        step = self._labels[index]
+        step.setText(f"{step.text().split('   ', 1)[0]}   {name}")
 
     def set_current(self, index: int) -> None:
         for i, step in enumerate(self._labels):

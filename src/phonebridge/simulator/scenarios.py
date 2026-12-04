@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from html import escape as html_escape
 from pathlib import Path
 
-from phonebridge.backup.categories import Category
+from phonebridge.backup.categories import SPECS, Category
 from phonebridge.backup.reader import BackupPasswordRequired
 from phonebridge.backup.session import OpenedBackup
 from phonebridge.devices.adb import Adb
@@ -644,8 +644,9 @@ def scenario_everything(root: Path) -> ScenarioResult:
             and not report.failed, f"{len(report.copied)}/{len(plan.items)}, failed: "
             f"{[(f.label, f.reason) for f in report.failed]}")
     copied = {x.category for x in report.copied}
-    r.check("All 8 categories reached the phone", copied == set(Category),
-            ", ".join(sorted(c.value for c in set(Category) - copied)))
+    iphone_categories = {spec.category for spec in SPECS}
+    r.check("All 8 categories reached the phone", copied == iphone_categories,
+            ", ".join(sorted(c.value for c in iphone_categories - copied)))
     files = sim.android.files()
     stray = [p for p in files if not p.startswith(ALLOWED_ROOTS)]
     r.check("Nothing written outside PhoneBridge's own folders", not stray, ", ".join(stray))
@@ -729,6 +730,117 @@ def scenario_everything_cable_pull(root: Path) -> ScenarioResult:
     return r
 
 
+# --- Android to Android -----------------------------------------------------------------
+
+A2A_ALL = frozenset({Category.PHOTOS, Category.CONTACTS, Category.FILES, Category.MUSIC,
+                     Category.VOICE_MEMOS})
+
+
+class TwoAndroids:
+    """A PC with an old and a new Android phone plugged in."""
+
+    def __init__(self, root: Path, old_faults: AndroidFaults | None = None,
+                 new_faults: AndroidFaults | None = None):
+        from phonebridge.devices.android_source import AndroidSource
+        from phonebridge.domain.devices import AndroidInfo
+        from phonebridge.simulator.android import UsbHub
+        from phonebridge.simulator.old_android import OLD_SERIAL, make_old_phone
+        from phonebridge.transfer.android_plan import AndroidSession, scan
+
+        self.old = make_old_phone(root / "old", faults=old_faults or AndroidFaults())
+        self.new = SimulatedAndroid(root / "new", serial="SIMNEWPHONE01", model="Pixel 9",
+                                    faults=new_faults or AndroidFaults())
+        self.adb = Adb("adb", runner=UsbHub(self.old, self.new))
+        self.monitor = DeviceMonitor(SimulatedIPhone(), AndroidDetector(lambda: self.adb))
+        self.source = AndroidSource(self.adb, OLD_SERIAL)
+        info = AndroidInfo(OLD_SERIAL, AndroidStatus.READY, "Samsung", "Galaxy S10", "12", 31)
+        self.session = AndroidSession(self.source, info, scan(self.source))
+        self.transfers = TransferService(root / "work")
+        self.target = AndroidTarget(self.adb, self.new.serial, self.new.sdk)
+
+    def run(self, categories=A2A_ALL):
+        plan = self.transfers.plan(self.session, Selection(categories))
+        journal = self.transfers.journal_for(self.session.source_id, self.new.serial)
+        return plan, self.transfers.run(plan, self.target, journal)
+
+    def old_untouched(self, before: dict[str, bytes], r: ScenarioResult) -> None:
+        r.check("The old phone was only read (nothing written, moved or deleted)",
+                self.old.files() == before and self.old.pushes == 0
+                and not any(w in f" {c} " for c in self.old.shell_log for w in DESTRUCTIVE_WORDS))
+
+
+def scenario_android_to_android(root: Path) -> ScenarioResult:
+    from phonebridge.simulator.old_android import GOOGLE_CONTACT, LOCAL_CONTACT, SIM_CONTACT
+
+    r = ScenarioResult("Android to Android", "A Samsung Galaxy S10 moves to a Pixel 9: photos, "
+                       "downloads, music, recordings and the contacts saved on the phone.")
+    rig = TwoAndroids(root)
+    pair = rig.monitor.poll().android_pair()
+    r.check("Both phones found, the older Android guessed as the old phone",
+            pair is not None and pair[0].serial == rig.old.serial, str(pair))
+    before = rig.old.files()
+    plan, outcome = rig.run()
+    report = outcome.report
+    r.check("Everything copied and verified", not report.failed
+            and len(report.copied) == len(plan.items), f"{len(report.copied)}/{len(plan.items)}")
+    new_files = rig.new.files()
+    same = all(new_files.get(f"/sdcard/{f.relative}") == (rig.old.root / f.relative).read_bytes()
+               for files in rig.session.result.files.values() for f in files)
+    r.check("Every file is in the same folder with the same contents", same)
+    dates = all(int((rig.new.root / f.relative).stat().st_mtime) == int(f.mtime)
+                for files in rig.session.result.files.values() for f in files)
+    r.check("Every file keeps its original date", dates)
+    r.check("Thumbnails, the gallery's trash and app data are left behind",
+            not any("/." in p or "Android/data" in p for p in new_files))
+    vcf = new_files.get("/sdcard/Download/PhoneBridge/Old phone contacts.vcf", b"").decode()
+    r.check("Phone and SIM contacts copied; Google contacts left to sync by themselves",
+            LOCAL_CONTACT in vcf and SIM_CONTACT in vcf and GOOGLE_CONTACT not in vcf)
+    rig.old_untouched(before, r)
+    _, again = rig.run()
+    r.check("Running again copies nothing twice",
+            not any(x for x in again.report.copied if "earlier run" not in x.reason))
+    return r
+
+
+def scenario_android_to_android_unplugged(root: Path) -> ScenarioResult:
+    r = ScenarioResult("Android to Android, old phone unplugged", "The old phone's cable comes "
+                       "out after 3 files have been read; the user plugs it back in.")
+    rig = TwoAndroids(root, old_faults=AndroidFaults(disconnect_after_pulls=3))
+    before = rig.old.files()
+    try:
+        rig.run()
+        r.check("Disconnect reported", False, "no error raised")
+    except TransferInterrupted as exc:
+        r.check("Disconnect reported, nothing marked as failed",
+                not exc.report.failed and len(exc.report.copied) == 4,
+                f"{len(exc.report.copied)} copied, {len(exc.report.failed)} failed")
+    rig.old.reconnect()
+    rig.old.faults.disconnect_after_pulls = None
+    plan, outcome = rig.run()
+    r.check("Everything is there after resuming", not outcome.report.failed
+            and len(outcome.report.copied) == len(plan.items))
+    extra = set(rig.new.files()) - {i.dest_path for i in plan.items}
+    r.check("No duplicate or leftover files", not extra, ", ".join(sorted(extra)))
+    rig.old_untouched(before, r)
+    return r
+
+
+def scenario_android_contacts_locked(root: Path) -> ScenarioResult:
+    from phonebridge.ui.transfer_presenter import choice_rows
+
+    r = ScenarioResult("Android to Android, contacts locked", "The old phone doesn't let a PC "
+                       "read its contacts (some makers block it).")
+    rig = TwoAndroids(root, old_faults=AndroidFaults(contacts_readable=False))
+    row = next(x for x in choice_rows(rig.session.stats, "android")
+               if x.category is Category.CONTACTS)
+    r.check("Contacts shown as unavailable, with the Export to .vcf steps",
+            not row.available and "Export" in row.note, row.note)
+    plan, outcome = rig.run()
+    r.check("Everything else still copies", not outcome.report.failed
+            and len(outcome.report.copied) == len(plan.items) > 0)
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -746,6 +858,9 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_whatsapp_guide,
     scenario_everything,
     scenario_everything_cable_pull,
+    scenario_android_to_android,
+    scenario_android_to_android_unplugged,
+    scenario_android_contacts_locked,
 ]
 
 

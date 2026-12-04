@@ -9,13 +9,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from phonebridge.backup.categories import Category
-from phonebridge.backup.session import OpenedBackup
 from phonebridge.domain import guidance
 from phonebridge.domain.guidance import PhoneBridgeError
 from phonebridge.transfer.engine import NotEnoughSpace, TransferEngine, TransferInterrupted
 from phonebridge.transfer.journal import Journal
 from phonebridge.transfer.models import ItemStatus, Progress, TransferReport
-from phonebridge.transfer.plan import Selection, TransferPlan, build_plan
+from phonebridge.transfer.plan import Selection, TransferPlan
 from phonebridge.transfer.target import TransferTarget
 
 log = logging.getLogger(__name__)
@@ -42,8 +41,9 @@ class TransferService:
         safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in f"{backup_id}-{phone_serial}")
         return Journal(self.work_dir / "transfers" / f"{safe}.jsonl")
 
-    def plan(self, opened: OpenedBackup, selection: Selection) -> TransferPlan:
-        plan = build_plan(opened.backup, selection, self.work_dir / "staging")
+    def plan(self, source, selection: Selection) -> TransferPlan:
+        """``source`` is an opened iPhone backup or a scanned old Android phone."""
+        plan = source.plan(selection, self.work_dir / "staging")
         log.info("Planned %d items, about %d bytes", len(plan.items), plan.total_bytes)
         return plan
 

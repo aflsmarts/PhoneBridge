@@ -6,7 +6,7 @@ import html
 from datetime import datetime
 from pathlib import Path
 
-from phonebridge.backup.categories import SPEC_BY_CATEGORY, format_size
+from phonebridge.backup.categories import category_title, format_size
 from phonebridge.transfer.models import ItemStatus, TransferReport
 
 _STATUS_TEXT = {ItemStatus.COPIED: "Copied", ItemStatus.SKIPPED: "Skipped",
@@ -26,7 +26,7 @@ def write_html_report(report: TransferReport, folder: Path, device_from: str, de
             "<td>{reason}</td></tr>".format(
                 cls=result.status.value,
                 status=_STATUS_TEXT[result.status],
-                cat=html.escape(SPEC_BY_CATEGORY[result.category].title),
+                cat=html.escape(category_title(result.category)),
                 label=html.escape(result.label),
                 dest=html.escape(result.dest_path or ""),
                 reason=html.escape(result.reason),

@@ -45,6 +45,10 @@ class TransferPlan:
     messages: ArchiveSummary | None = None
     calendar_events: int = 0
     calendar_file: bytes = b""  # The .ics, so a copy can also be saved on the PC.
+    # Where each category goes, when it isn't PhoneBridge's usual folder (Android to Android
+    # keeps the old phone's folders).
+    locations: dict[Category, str] = field(default_factory=dict)
+    titles: dict[Category, str] = field(default_factory=dict)  # Category names for this source.
     notes: int = 0
     locked_notes: int = 0
 
