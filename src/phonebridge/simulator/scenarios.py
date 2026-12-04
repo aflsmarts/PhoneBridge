@@ -1308,6 +1308,61 @@ def scenario_troubleshooting(root: Path) -> ScenarioResult:
     return r
 
 
+def scenario_pc_cleanup_and_report(root: Path) -> ScenarioResult:
+    from phonebridge.services.backups_service import backup_android_media
+    from phonebridge.services.contacts_cleanup import clean_contacts
+    from phonebridge.services.device_info_service import PhoneRef
+    from phonebridge.services.diagnostics_report import build_report_html
+    from phonebridge.services.duplicates import find_duplicates, move_to_review, put_back
+    from phonebridge.services.health_check import HealthCheckService
+    from phonebridge.services.mirror_service import MirrorService
+    from phonebridge.simulator.old_android import make_old_phone
+
+    r = ScenarioResult("Toolkit: PC clean-up, report and screen", "Back up an Android phone, "
+                       "find duplicate photos in the PC copy and move them to review, merge "
+                       "duplicate contacts into a new file, make a report without IDs, and "
+                       "view an iPhone screen.")
+    old = make_old_phone(root / "old")
+    camera = old.root / "DCIM" / "Camera"
+    first = next(p for p in sorted(camera.iterdir()) if p.is_file())
+    (old.root / "Download").mkdir(exist_ok=True)
+    (old.root / "Download" / f"{first.stem} copy{first.suffix}").write_bytes(first.read_bytes())
+    adb = Adb("adb", runner=old)
+    copy = root / "pc-copy"
+    backup_android_media(adb, old.serial, copy, lambda _p: None)
+    on_phone = sorted(old.files())
+    scan = find_duplicates(copy)
+    r.check("The duplicate photo is found in the PC copy", scan.extra_count == 1
+            and scan.groups[0].keep.parent.name == "Camera")
+    count = sum(1 for p in copy.rglob("*") if p.is_file())
+    move_to_review(scan, user_confirmed=True)
+    r.check("Moved to review, nothing deleted",
+            sum(1 for p in copy.rglob("*") if p.is_file() and p.suffix != ".csv") == count)
+    r.check("Put back restores it", put_back(copy) == 1)
+    r.check("The phone itself was never touched",
+            sorted(old.files()) == on_phone and old.pushes == 0)
+
+    vcf = root / "contacts.vcf"
+    vcf.write_text("BEGIN:VCARD\r\nFN:Ana\r\nTEL:+44 7700 900123\r\nEND:VCARD\r\n"
+                   "BEGIN:VCARD\r\nFN:Ana Silva\r\nTEL:07700 900123\r\nEND:VCARD\r\n",
+                   encoding="utf-8")
+    original = vcf.read_bytes()
+    cleaned = clean_contacts(vcf)
+    r.check("Contacts merged into a new file, original kept",
+            cleaned.after == 1 and vcf.read_bytes() == original and cleaned.output.is_file())
+
+    iphone = SimulatedIPhone()
+    report = HealthCheckService(lambda: None, iphone, iphone).check(
+        PhoneRef("iphone", iphone.udid, iphone.name))
+    html = build_report_html(report, include_ids=False)
+    r.check("Report leaves out serial number and IMEI by default",
+            "F2LSIMULATED" not in html and "356789104512345" not in html)
+    frame = MirrorService(lambda: None, root, iphone).iphone_frame(iphone.udid)
+    r.check("iPhone screen view returns a picture, nothing written", frame.startswith(b"\x89PNG")
+            and iphone.writes == 0)
+    return r
+
+
 SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_happy_path,
     scenario_modern_android_keeps_heic,
@@ -1337,6 +1392,7 @@ SCENARIOS: list[Callable[[Path], ScenarioResult]] = [
     scenario_backups_apks_screenshots,
     scenario_bloatware,
     scenario_troubleshooting,
+    scenario_pc_cleanup_and_report,
 ]
 
 
