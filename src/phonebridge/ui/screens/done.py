@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from phonebridge.domain import guidance
 from phonebridge.ui import theme
 from phonebridge.ui.screens.base import Screen
 from phonebridge.ui.theme import Tone
-from phonebridge.ui.transfer_presenter import ResultsModel
+from phonebridge.ui.transfer_presenter import ResultsModel, ReviewRow
 from phonebridge.ui.widgets import Card, GuidanceBanner, StatTile, clear_layout, label, styled
 
 MAX_LISTED = 30  # The full list is always in the saved report.
@@ -22,6 +22,7 @@ class DoneScreen(Screen):
     move_more_clicked = Signal()
     finish_clicked = Signal()
     whatsapp_guide_clicked = Signal()
+    open_calendar_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__("All done", "", parent)
@@ -35,15 +36,31 @@ class DoneScreen(Screen):
         self.body.addLayout(tiles)
         self.body.addSpacing(theme.SPACE_4)
 
+        # Sections share one layout, so a hidden section leaves no gap behind.
+        sections = QVBoxLayout()
+        sections.setSpacing(theme.SPACE_3)
         self.contacts_banner = GuidanceBanner()
         self.contacts_banner.action_clicked.connect(self.open_contacts_clicked)
-        self.body.addWidget(self.contacts_banner)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.contacts_banner)
+
+        self.calendar_banner = GuidanceBanner()
+        self.calendar_banner.action_clicked.connect(self.open_calendar_clicked)
+        sections.addWidget(self.calendar_banner)
+
+        self.messages_banner = GuidanceBanner()
+        sections.addWidget(self.messages_banner)
 
         self.whatsapp_banner = GuidanceBanner()
         self.whatsapp_banner.action_clicked.connect(self.whatsapp_guide_clicked)
-        self.body.addWidget(self.whatsapp_banner)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.whatsapp_banner)
+
+        self.where_card = Card("Where to find everything on the Android phone")
+        self._where = QGridLayout()
+        self._where.setHorizontalSpacing(theme.SPACE_6)
+        self._where.setVerticalSpacing(theme.SPACE_2)
+        self._where.setColumnStretch(1, 1)
+        self.where_card.content.addLayout(self._where)
+        sections.addWidget(self.where_card)
 
         self.failures_card = Card("Couldn't be copied")
         self._failures = QGridLayout()
@@ -51,8 +68,7 @@ class DoneScreen(Screen):
         self._failures.setVerticalSpacing(theme.SPACE_1)
         self._failures.setColumnStretch(1, 1)
         self.failures_card.content.addLayout(self._failures)
-        self.body.addWidget(self.failures_card)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.failures_card)
 
         self.skips_card = Card("Skipped")
         self._skips = QGridLayout()
@@ -60,8 +76,7 @@ class DoneScreen(Screen):
         self._skips.setVerticalSpacing(theme.SPACE_1)
         self._skips.setColumnStretch(0, 1)
         self.skips_card.content.addLayout(self._skips)
-        self.body.addWidget(self.skips_card)
-        self.body.addSpacing(theme.SPACE_3)
+        sections.addWidget(self.skips_card)
 
         self.backup_card = Card("The iPhone backup on this PC")
         self.backup_text = label("", "body-muted", wrap=True)
@@ -70,7 +85,9 @@ class DoneScreen(Screen):
         styled(self.delete_backup, "link")
         self.delete_backup.clicked.connect(self.delete_backup_clicked)
         self.backup_card.content.addWidget(self.delete_backup, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.body.addWidget(self.backup_card)
+        sections.addWidget(self.backup_card)
+        self.where_card.setVisible(False)
+        self.body.addLayout(sections)
         self.finish_body()
 
         self.report_button = self.add_footer_button("Open full report", link=True)
@@ -112,6 +129,20 @@ class DoneScreen(Screen):
             self._skips.addWidget(label(f"{count:,}", "value"), i, 1, Qt.AlignmentFlag.AlignRight)
         self.skips_card.setVisible(bool(model.skip_reasons))
         self.report_button.setVisible(report_saved)
+
+    def show_where(self, rows: list[ReviewRow]) -> None:
+        clear_layout(self._where)
+        for i, row in enumerate(rows):
+            self._where.addWidget(label(row.title, "row-title"), i, 0, Qt.AlignmentFlag.AlignTop)
+            self._where.addWidget(label(row.detail, "body-muted", wrap=True), i, 1)
+        self.where_card.setVisible(bool(rows))
+
+    def show_calendar(self, item) -> None:
+        """How to add the events to the phone's calendar (or None to hide)."""
+        self.calendar_banner.show_guidance(item, Tone.INFO, "Open on the phone" if item else None)
+
+    def show_messages(self, item) -> None:
+        self.messages_banner.show_guidance(item, Tone.INFO)
 
     def show_whatsapp(self, item) -> None:
         """The archive's location, plus a way to the official move (or None to hide)."""

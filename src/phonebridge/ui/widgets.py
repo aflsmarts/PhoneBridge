@@ -38,8 +38,12 @@ def repolish(widget: QWidget) -> None:
     widget.update()
 
 
-def label(text: str = "", cls: str | None = None, wrap: bool = False) -> QLabel:
+def label(text: str = "", cls: str | None = None, wrap: bool = False,
+          rich: bool = False) -> QLabel:
+    """A label. Plain text unless ``rich``: names from a backup (chats, folders, devices)
+    are never interpreted as HTML."""
     lbl = QLabel(text)
+    lbl.setTextFormat(Qt.TextFormat.RichText if rich else Qt.TextFormat.PlainText)
     if cls:
         styled(lbl, cls)
     lbl.setWordWrap(wrap)
@@ -75,6 +79,8 @@ class Card(QFrame):
         self.heading = label(title, "h2")
         self.heading.setVisible(bool(title))
         self.content.addWidget(self.heading)
+        if title:
+            self.setAccessibleName(title)
 
 
 class StatTile(QFrame):
@@ -191,7 +197,7 @@ class GuidanceBanner(QFrame):
             link = label(
                 f'<a style="color:{accent}; text-decoration:none" href="{guidance.link}">'
                 f"{guidance.link_text or 'Open link'} ↗</a>",
-                "banner-step",
+                "banner-step", rich=True,
             )
             link.setOpenExternalLinks(True)
             link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
@@ -199,6 +205,10 @@ class GuidanceBanner(QFrame):
         self.action.setVisible(action is not None)
         if action:
             self.action.setText(action)
+            self.action.setAccessibleDescription(guidance.title)
+        # Screen readers announce the banner as one unit: its title, then the steps.
+        self.setAccessibleName(guidance.title)
+        self.setAccessibleDescription(guidance.as_text())
         self.setVisible(True)
 
 

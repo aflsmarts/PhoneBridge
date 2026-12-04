@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -50,12 +51,38 @@ class Screen(QWidget):
         self.footer_text = label("", "body-muted", wrap=True)
         self.footer_bar.addWidget(self.footer_text, 1)
         root.addWidget(footer)
+        self._primary_buttons: list[QPushButton] = []  # Only one is shown at a time.
+        self.back_button: QPushButton | None = None
+        # Keyboard: Enter does the main action, Alt+Left goes back (as in a browser).
+        for key in ("Return", "Enter"):
+            enter = QShortcut(QKeySequence(key), self)
+            enter.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            enter.activated.connect(self._press_primary)
+        back = QShortcut(QKeySequence("Alt+Left"), self)
+        back.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        back.activated.connect(lambda: self._press(self.back_button))
+
+    def _press_primary(self) -> None:
+        for button in self._primary_buttons:
+            if button.isVisible() and button.isEnabled():
+                button.click()
+                return
+
+    @staticmethod
+    def _press(button: QPushButton | None) -> None:
+        if button is not None and button.isVisible() and button.isEnabled():
+            button.click()
 
     def add_footer_button(self, text: str, primary: bool = False, link: bool = False) -> QPushButton:
         button = QPushButton(text)
         if primary:
             styled(button, "primary")
-        elif link:
+            self._primary_buttons.append(button)
+            button.setToolTip(f"{text} (Enter)")
+        elif text == "Back":
+            self.back_button = button
+            button.setToolTip("Back (Alt+Left)")
+        if link:
             styled(button, "link")
         # Keyboard focus only, so a mouse click doesn't leave a focus ring behind.
         button.setFocusPolicy(Qt.FocusPolicy.TabFocus)

@@ -65,6 +65,7 @@ class Media:
     name: str  # File name, e.g. "3F2A….jpg"
     size: int = 0
     title: str = ""  # Documents: the original file name.
+    mime: str = ""
 
 
 @dataclass

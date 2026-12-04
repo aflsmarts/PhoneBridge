@@ -318,15 +318,53 @@ WHATSAPP_MOVE_FIRST = Guidance(
 )
 
 
+def _shown(folder: str) -> str:
+    return folder.replace("/sdcard/", "", 1).replace("/", " > ")
+
+
 def whatsapp_archive_ready(folder: str) -> Guidance:
-    """Shown after the archive has been copied."""
-    shown = folder.replace("/sdcard/", "", 1).replace("/", " > ")
+    """Shown after the WhatsApp archive has been copied."""
     return Guidance(
         title="Your WhatsApp archive is on the Android phone",
-        message=f"It's in {shown}.",
+        message=f"It's in {_shown(folder)}.",
         steps=(
             "On the Android phone, open the Files app and go to that folder.",
             "Tap index.html and open it with Chrome or another browser to read your chats.",
             "If photos don't open from a chat, open them from the media folder next to it.",
         ),
+    )
+
+
+def messages_archive_ready(folder: str) -> Guidance:
+    """Shown after the texts and iMessages archive has been copied."""
+    return Guidance(
+        title="Your texts and iMessages are on the Android phone, as an archive",
+        message=(f"It's in {_shown(folder)}. Android's Messages app can't take messages from "
+                 "an iPhone, so they're kept as pages you can read and search."),
+        steps=(
+            "On the Android phone, open the Files app and go to that folder.",
+            "Tap index.html and open it with Chrome or another browser.",
+            "Before you put your SIM in the Android phone, turn off iMessage on the iPhone "
+            "(Settings > Messages), so texts from iPhone users reach you.",
+        ),
+    )
+
+
+def calendar_import(pc_copy: str | None) -> Guidance:
+    """The .ics is on the phone; Android asks before adding events, so the user imports it."""
+    steps = [
+        "Click \"Open on the phone\", then choose your phone's calendar app. Samsung "
+        "Calendar and most others ask which account to add the events to; pick your Google "
+        "account so they're backed up.",
+        "If nothing opens, open the Files app, go to Download > PhoneBridge and tap "
+        "\"iPhone calendar.ics\".",
+    ]
+    if pc_copy:
+        steps.append("Google Calendar's phone app can't import a file. On this PC, open "
+                     "calendar.google.com > Settings > Import & export, and pick the copy "
+                     f"saved at {pc_copy}.")
+    return Guidance(
+        title="One last step for your calendar",
+        message="Your iPhone's events are on the Android phone as \"iPhone calendar.ics\".",
+        steps=tuple(steps),
     )

@@ -28,6 +28,7 @@ from phonebridge.services.transfer_service import (
     TransferOutcome,
     TransferService,
 )
+from phonebridge.transfer.calendar import CALENDAR_FILE_NAME
 from phonebridge.transfer.engine import TransferEngine
 from phonebridge.transfer.journal import Journal
 from phonebridge.transfer.models import ItemStatus, Progress, TransferReport
@@ -35,6 +36,7 @@ from phonebridge.transfer.photos import PhotoOptions
 from phonebridge.transfer.plan import Selection, TransferPlan
 from phonebridge.transfer.report import write_html_report
 from phonebridge.transfer.target import DeviceDisconnected, StorageFull
+from phonebridge.transfer.whatsapp_archive import MESSAGES_STYLE, WHATSAPP_STYLE
 from phonebridge.ui.screens.choose import ChooseScreen
 from phonebridge.ui.screens.done import DoneScreen
 from phonebridge.ui.screens.review import ReviewScreen, ReviewStage
@@ -51,6 +53,7 @@ from phonebridge.ui.transfer_presenter import (
     resume_note,
     review_rows,
     space_line,
+    where_rows,
 )
 from phonebridge.ui.workers import Task
 
@@ -116,6 +119,7 @@ class TransferFlow(QObject):
         transfer.results_clicked.connect(self._show_partial_results)
         done.open_report_clicked.connect(self.open_report)
         done.open_contacts_clicked.connect(self.reopen_contacts_import)
+        done.open_calendar_clicked.connect(self.open_calendar_import)
         done.delete_backup_clicked.connect(self.delete_backup)
         done.move_more_clicked.connect(lambda: self.navigate.emit(STEP_CHOOSE))
         done.finish_clicked.connect(self.finished)
@@ -296,11 +300,22 @@ class TransferFlow(QObject):
     def _show_results(self, report: TransferReport, contacts_opened: bool | None) -> None:
         self.report_path = self._save_report(report)
         self.done.render(results_model(report), contacts_opened, self.report_path is not None)
-        archive = self.prepared.plan.whatsapp if self.prepared else None
-        index_copied = any(r.item_id == "wa:index" and r.status is not ItemStatus.FAILED
-                           for r in report.results)
+        plan = self.prepared.plan if self.prepared else None
+
+        def reached(item_id: str) -> bool:
+            return any(r.item_id == item_id and r.status is not ItemStatus.FAILED
+                       for r in report.results)
+
+        self.done.show_where(where_rows(plan, report))
+        calendar_on_phone = reached("calendar:ics")
+        self.done.show_calendar(
+            guidance.calendar_import(self._save_calendar_copy(plan)) if calendar_on_phone else None)
+        self.done.show_messages(
+            guidance.messages_archive_ready(plan.messages.folder)
+            if plan and plan.messages and reached(f"{MESSAGES_STYLE.prefix}:index") else None)
         self.done.show_whatsapp(
-            guidance.whatsapp_archive_ready(archive.folder) if archive and index_copied else None)
+            guidance.whatsapp_archive_ready(plan.whatsapp.folder)
+            if plan and plan.whatsapp and reached(f"{WHATSAPP_STYLE.prefix}:index") else None)
         folder = self.opened.backup.info.folder if self.opened else None
         self.done.show_backup(backup_note(str(folder)) if folder and folder.exists() else None)
         self.navigate.emit(STEP_DONE)
@@ -315,6 +330,29 @@ class TransferFlow(QObject):
             return None
         log.info("Report saved to %s", path)
         return path
+
+    def _save_calendar_copy(self, plan: TransferPlan | None) -> str | None:
+        """A copy of the .ics on the PC, for calendars that only import on the web."""
+        if plan is None or not plan.calendar_file:
+            return None
+        path = self.hooks.reports_dir / CALENDAR_FILE_NAME
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(plan.calendar_file)  # Our own file on the PC, not on a phone.
+        except OSError as exc:
+            log.warning("Couldn't save the calendar copy: %s", exc)
+            return None
+        return str(path)
+
+    def open_calendar_import(self) -> None:
+        prepared, report = self.prepared, self.report
+        if prepared is None or report is None or self.busy:
+            return
+        paths = [r.dest_path for r in report.results if r.item_id == "calendar:ics" and r.dest_path]
+        opener = getattr(prepared.target, "open_calendar_import", None)
+        if paths and opener is not None:
+            self._run(lambda _p: opener(paths[0]), lambda _ok: None,
+                      lambda exc: log.warning("Couldn't open the calendar file: %s", exc))
 
     def open_report(self) -> None:
         if self.report_path is not None:

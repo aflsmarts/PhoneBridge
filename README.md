@@ -4,9 +4,27 @@ Move your photos, contacts, messages and more from an iPhone to an Android phone
 phones plugged into a Windows PC. PhoneBridge only **reads** from the iPhone and only **adds**
 files to the Android phone. It never deletes anything on either phone.
 
-> **Status:** Phase 4 of 5. Photos, videos, contacts and a readable WhatsApp archive move
-> to the Android phone, and the app guides you through WhatsApp's own chat move. The
-> remaining categories (Phase 5) are listed in the app as "coming in a later version".
+> **Status:** Phase 5 of 5. Every category moves: photos and videos, contacts, calendar,
+> texts and iMessages, WhatsApp, voice memos, notes and Files-app documents. There is a
+> Windows installer. Phases 6 and 7 (Android to Android, iPhone to iPhone) come next.
+
+## Installing on Windows
+
+Download `PhoneBridge-<version>-setup.exe` (from a release, or from the **Windows app and
+installer** job's artifacts in CI) and run it. It installs for your Windows account only,
+so it doesn't need admin rights, and it adds a Start menu entry plus a "demo" entry that
+runs with simulated phones. You also need:
+
+- Apple's driver: install **Apple Devices** from the Microsoft Store (or iTunes).
+- Google's Android tools (ADB): PhoneBridge offers to download them from Google the first
+  time. They aren't bundled because their licence doesn't clearly allow it.
+
+Uninstalling removes the program but keeps your backups, reports and logs in
+`%LOCALAPPDATA%\PhoneBridge`, because a backup can be the only copy of someone's data.
+Delete that folder yourself when you no longer need it.
+
+Windows SmartScreen may warn about an unsigned app the first time. Signing needs a
+code-signing certificate, which the project doesn't have yet.
 
 ![Both phones ready](docs/screenshots/4-ready-light.png)
 
@@ -59,6 +77,27 @@ files to the Android phone. It never deletes anything on either phone.
 - **Contacts** become a standard vCard file (`Download/PhoneBridge/iPhone contacts.vcf`)
   with names, phones, emails, addresses, birthdays, notes and photos. PhoneBridge then opens
   Android's import screen on the phone. Android requires a tap on the phone to confirm.
+- **Calendar** events saved on the iPhone become `Download/PhoneBridge/iPhone calendar.ics`,
+  with repeating events (and single occurrences that were moved), all-day events, places
+  and alerts. Reminders aren't events and are left out. Android asks before adding events,
+  so the results screen has an **Open on the phone** button. Google Calendar's phone app
+  can't import a file, so a copy is also saved on the PC for calendar.google.com > Settings
+  > Import & export. Google, Exchange and iCloud calendars sync on their own once the
+  account is added on Android.
+- **Texts and iMessages** become a readable archive in `Messages-Archive/<iPhone name>
+  <date>`, in the same format as the WhatsApp archive, with names from the iPhone's
+  contacts, photos, voice messages, reactions ("Loved a message") and group names. Text
+  that iOS 16 and later keeps only in its newer format is read too. Android's Messages app
+  can't take messages from an iPhone (only the default SMS app may write there), so an
+  archive is the reliable option. Remember to turn off iMessage before moving your SIM.
+- **Notes** become one text file per note in `Documents/iPhone Notes/<folder>`, keeping the
+  date each was last edited. Drawings and attachments show as `[attachment]`. Locked notes
+  can't be read without their password and are left out (the app says how many). Notes
+  kept in iCloud aren't in a local backup.
+- **Voice memos** go to `Recordings/From iPhone`, named with the title you gave them and
+  the date they were recorded.
+- **Files-app documents** saved "On My iPhone" go to `Documents/From iPhone`, keeping their
+  folders and dates. Hidden files and the Files app's trash are left out.
 - **WhatsApp, two ways:**
   - **Into WhatsApp itself:** PhoneBridge checks whether WhatsApp's own "Move chats to
     Android" can work (Android 12 or newer, a freshly set-up phone, the same number) and
@@ -82,6 +121,10 @@ files to the Android phone. It never deletes anything on either phone.
 - **A results screen** shows what was copied, skipped and failed, with reasons. A full HTML
   report is saved in `%LOCALAPPDATA%\PhoneBridge\reports`.
 - **Deleting the PC backup** is offered only at the end, and only after you confirm.
+- **The results screen says where everything went**, category by category, with the steps
+  still to do on the phone (contacts and calendar import, opening the archives).
+- **Keyboard and screen readers:** Enter does the main action and Alt+Left goes back on
+  every screen. Banners, cards and checkboxes have names that screen readers announce.
 - Follows Windows' light or dark mode.
 - Logs to `%LOCALAPPDATA%\PhoneBridge\logs\phonebridge.log`.
 
@@ -175,9 +218,30 @@ resuming) against simulated phones, in real-life situations:
   every link in the archive works, and that no message text reaches the log
 - the WhatsApp archive with a cable pull, from an encrypted backup
 - the WhatsApp guidance for old and new Android versions
+- every category at once from an encrypted backup. It checks the calendar file, notes
+  (locked and deleted ones left out), voice memo titles, Files folders, the messages
+  archive, that nothing lands outside PhoneBridge's own folders, and that no message or
+  note text and no password reaches the log
+- every category with the cable pulled twice, then resumed
 
 Each scenario also checks that no delete, move or uninstall command ever reached the phone.
 CI runs them on Windows and puts the report on the workflow run's summary page.
+
+### Building the Windows app
+
+```powershell
+pip install -e . pyinstaller
+python tools/make_icon.py
+pyinstaller packaging/phonebridge.spec --noconfirm
+dist\PhoneBridge\PhoneBridge.exe --self-test self-test.txt
+iscc packaging\installer.iss      # Inno Setup 6, makes dist\PhoneBridge-<version>-setup.exe
+```
+
+It's a folder build rather than a single .exe: it starts faster and antivirus programs
+flag it less often. `--self-test` checks the packaged app without phones. It loads every
+library, converts a HEIC photo, finds the bundled ffmpeg, draws the window offscreen and
+runs all the simulations, then writes PASS or FAIL to the file. CI builds the app and the
+installer on Windows for every pull request and runs the self-test on the packaged app.
 
 ### Needs testing on real phones
 
@@ -190,6 +254,15 @@ contacts and gallery apps. Before a release, test these on real devices:
 - Pulling the USB cable mid-transfer on Windows 10 and Windows 11.
 - WhatsApp: the official move on a Pixel (Android 12+) and with Samsung Smart Switch,
   following the in-app guide.
+- Calendar: "Open on the phone" with Samsung Calendar, and with a phone that only has
+  Google Calendar (the PC copy route).
+- Messages: a real sms.db from iOS 17 and 18, including group chats and audio messages
+  (.caf files need a player such as VLC on most phones; the archive says so).
+- Notes: a real NoteStore.sqlite from iOS 17 and 18 (the note format isn't documented by
+  Apple).
+- Voice memos: titles on iOS 17 and 18, where the recordings database moved.
+- The installer on a clean Windows 10 and Windows 11 PC, including SmartScreen's warning
+  and uninstalling.
 - WhatsApp archive: reading a real ChatStorage.sqlite from a recent WhatsApp version, and
   opening index.html from the Files app in Chrome and Samsung Internet. Some file managers
   open a page without letting it follow links; the text and thumbnails still show, and

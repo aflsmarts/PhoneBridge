@@ -120,14 +120,22 @@ def transfer_states(window: MainWindow) -> dict:
         screen = window.review_screen
         screen.render(
             "Dana's iPhone (iOS 18.1)", "Pixel 8 (Android 15)",
-            [tp.ReviewRow("Contacts", "1,204 contacts, saved to Download/PhoneBridge on the "
+            [tp.ReviewRow("Contacts", "1,204 contacts, saved to Download > PhoneBridge on the "
                           "Android phone. You'll confirm the import on the phone."),
+             tp.ReviewRow("Calendar", "312 events, saved as a calendar file in Download > "
+                          "PhoneBridge. You'll add them to your calendar on the phone."),
+             tp.ReviewRow("Notes", "58 notes as text files in Documents > iPhone Notes. 2 locked "
+                          "notes can't be read without the password and will be left out."),
+             tp.ReviewRow("Voice memos", "23 recordings, about 412 MB, to Recordings > From iPhone."),
+             tp.ReviewRow("Messages", "64 conversations, 18,342 messages and 1,107 attachments, "
+                          "about 1.9 GB, as a readable archive in Messages-Archive > Dana's "
+                          "iPhone 2026-12-01."),
              tp.ReviewRow("WhatsApp", "86 chats, 41,207 messages and 3,904 attachments, about "
-                          "2.7 GB, as a readable archive in WhatsApp-Archive/Dana's iPhone "
+                          "2.7 GB, as a readable archive in WhatsApp-Archive > Dana's iPhone "
                           "2026-12-01."),
-             tp.ReviewRow("Photos & videos", "4,790 files, about 31.4 GB, to DCIM/FromiPhone "
+             tp.ReviewRow("Photos & videos", "4,790 files, about 31.4 GB, to DCIM > FromiPhone "
                           "(edited versions).")],
-            "Needs about 31.4 GB; the Android phone has 182 GB free.", None)
+            "Needs about 36.4 GB; the Android phone has 182 GB free.", None)
         screen.set_stage(ReviewStage.READY)
 
     def running():
@@ -148,8 +156,22 @@ def transfer_states(window: MainWindow) -> dict:
                    + [ItemResult("f1", "IMG_0412.MOV", Category.PHOTOS, ItemStatus.FAILED,
                                  "Couldn't read it from the backup (file is damaged)")])
         window.done_screen.render(tp.results_model(TransferReport(results)), True, True)
+        window.done_screen.show_calendar(guidance.calendar_import(
+            r"C:\Users\Dana\AppData\Local\PhoneBridge\reports\iPhone calendar.ics"))
+        window.done_screen.show_messages(guidance.messages_archive_ready(
+            "/sdcard/Messages-Archive/Dana's iPhone 2026-12-01"))
         window.done_screen.show_whatsapp(guidance.whatsapp_archive_ready(
             "/sdcard/WhatsApp-Archive/Dana's iPhone 2026-12-01"))
+        window.done_screen.show_where([
+            tp.ReviewRow("Photos & videos", "DCIM > FromiPhone"),
+            tp.ReviewRow("Contacts", "Download > PhoneBridge"),
+            tp.ReviewRow("Calendar", "Download > PhoneBridge"),
+            tp.ReviewRow("Messages", "Messages-Archive > Dana's iPhone 2026-12-01 (open index.html)"),
+            tp.ReviewRow("WhatsApp archive", "WhatsApp-Archive > Dana's iPhone 2026-12-01 (open index.html)"),
+            tp.ReviewRow("Voice memos", "Recordings > From iPhone"),
+            tp.ReviewRow("Notes", "Documents > iPhone Notes. 2 locked notes weren't copied: remove "
+                         "the lock on the iPhone and run PhoneBridge again to bring them over"),
+        ])
         window.done_screen.show_backup(tp.backup_note(
             r"C:\Users\Dana\AppData\Local\PhoneBridge\work\backups"))
 

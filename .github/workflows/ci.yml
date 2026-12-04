@@ -66,3 +66,42 @@ jobs:
         with:
           name: simulation-report
           path: simulation-report.md
+
+  windows-app:
+    name: Windows app and installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e . pyinstaller
+      - name: Build the app (folder build)
+        run: |
+          python tools/make_icon.py
+          pyinstaller packaging/phonebridge.spec --noconfirm
+      - name: Self-test the packaged app (no phones needed)
+        shell: bash
+        run: |
+          ./dist/PhoneBridge/PhoneBridge.exe --self-test self-test.txt || status=$?
+          cat self-test.txt
+          cat self-test.txt >> "$GITHUB_STEP_SUMMARY"
+          exit ${status:-0}
+      - name: Build the installer
+        shell: bash
+        run: |
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -x "$iscc" ] || choco install innosetup --no-progress -y
+          version=$(python -c "import phonebridge; print(phonebridge.__version__)")
+          # Stop Git Bash turning "/DAppVersion=…" into a Windows path.
+          MSYS_NO_PATHCONV=1 "$iscc" "/DAppVersion=$version" packaging/installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhoneBridge-installer
+          path: dist/PhoneBridge-*-setup.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: self-test
+          path: self-test.txt

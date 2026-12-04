@@ -57,6 +57,12 @@ Built in five phases, stopping for the owner's review after each:
 4. WhatsApp archive export + migration wizard
 5. Remaining categories, polish, packaging
 
+**Update 2026-12-01:** the owner approved every remaining phase (5, 6, 7 and Version 2)
+up front and said not to wait for their approval. Go from one phase to the next without
+stopping, still one PR per phase, and post a short note when each PR is up. Don't merge
+unless the owner asks. That approval also covers the review gates below for the bloatware
+remover and PC-to-iPhone writes, so they can be built, but their safety rules still hold.
+
 Run `pytest` before calling a phase done. Keep README setup steps current. Real-device
 behaviour (drivers, USB, trust prompts) can't be tested in CI; list what needs manual
 testing in the PR.
@@ -79,6 +85,72 @@ testing in the PR.
      that, point to Apple Devices sync or iCloud Photos.
      - This is the one planned exception to "no writes to the iPhone". It needs its own
        review before it is built.
+  3. **All-in-one phone toolkit** (owner said yes, 2026-12-01). It has its own original
+     design and must not copy another product's look, names or layout. It brings together:
+     - device info and battery health (item 1)
+     - two-way file management for both phones, add-only on the iPhone (item 2)
+     - backups and restore-free browsing of backups (iPhone backups exist; add Android
+       app-data-free backups of media and files)
+     - lists of installed apps, read-only
+  4. **The same toolkit for Android** (owner asked, 2026-12-01). It works over ADB:
+     - device info and battery (`dumpsys battery`, getprop, storage)
+     - two-way file management (pull, and add-only push)
+     - the app list, plus backing up APKs to the PC
+     - installing an APK the user picks, as a confirmed action (`adb install` without
+       `-r`, so nothing is replaced)
+     - screenshots (`screencap` piped straight to the PC, so nothing is left on the phone)
+     The ADB safety guard stays: no rm, mv, uninstall or clear.
+  5. **Android bloatware remover** (owner said yes, 2026-12-01). Opt-in, Android only (an
+     iPhone can't do this over USB).
+     - Uses only `pm disable-user --user 0` or `pm uninstall --user 0`. Both keep the app in
+       the system image, so `cmd package install-existing` (or `pm enable`) undoes them.
+       No root, no removal from the system partition, no `pm clear`.
+     - The user confirms each app separately; nothing is removed in bulk without a
+       per-app tick, and core system packages are never offered.
+     - Every change is written to a restore list on the PC (package, action, date, phone
+       serial), with a one-click "Restore" for each entry and for all.
+     - Say plainly that it frees less space than people expect (the APK stays on the
+       system partition; only updates and app data go).
+     - This is the one exception to the ADB guard's "no uninstall": the guard allows only
+       these exact `--user 0` forms, only when called from this feature. It needs its own
+       review before it is built.
+  6. **Troubleshooting tools** (owner said yes to all of them, 2026-12-01). They make the
+     toolkit an all-in-one troubleshooting tool.
+     - **Connection doctor.** Finds driver, trust and USB-debugging problems and fixes what
+       it can: it restarts the ADB server, asks the iPhone to show the trust prompt again,
+       and opens the right download page. *Windows:* it can't install the Apple or OEM USB
+       drivers silently, so the user installs those from a link.
+     - **Health check.** Shows storage hogs, battery wear and temperature. On Android it
+       also shows apps that crash or drain the battery (`dumpsys batterystats`, dropbox
+       crash entries). On iPhone, USB only gives storage, battery and crash logs, with no
+       per-app battery use. It never deletes anything; it only points to it.
+     - **Live logs and crash reports.** iPhone syslog and crash reports (pymobiledevice3),
+       and Android logcat, saved to a report the user can share. Crash reports are only
+       copied, never cleared from the phone. Logs can hold personal data, so warn the user
+       before they share them, and never upload anything automatically.
+     - **Screen mirroring and control.** Android uses scrcpy (Apache-2.0, GPL-compatible),
+       but only if USB debugging was already on: a broken screen can't turn it on, and the
+       app says so. iPhone is view-only and uses repeated screenshots, which gives a few
+       frames a second. *Windows:* iOS 17+ needs Developer Mode and a tunnel that needs
+       admin rights, so the app must say this may not work on every PC.
+     - **Recovery helpers, non-destructive only.** Android: reboot to recovery or the
+       bootloader with `adb reboot`, plus guided button steps for safe mode (there is no
+       reliable ADB command for it). iPhone: exit a stuck recovery mode (set auto-boot,
+       then reboot). *Windows:* this needs Apple's recovery-mode driver, so mark it "may
+       not work on every PC". No restore, erase, wipe, flashing or factory reset, ever.
+     - **Diagnostics report.** One PDF made with Qt's own PDF writer, so no new dependency.
+       It covers device info, battery, storage and the issues found, for a repair shop or a
+       buyer. Serial number and IMEI are left out unless the user ticks a box.
+     - **Duplicate photo finder and contacts cleanup.** These run only on the copy on the
+       PC, never on a phone. Duplicates are moved to a review folder after the user
+       confirms, not deleted. Contacts cleanup writes a new merged .vcf and keeps the
+       original.
+  - **Out of scope:**
+    - Genuine-parts verification: there are no factory records to check against. Only
+      what the phone itself reports is shown.
+    - Firmware flashing, jailbreaking and rooting.
+    - Anything that deletes or changes data without an explicit, confirmed user action
+      and its own review.
 
 ## Minimum versions
 - Android 5.0 (API 21): the oldest Android current WhatsApp runs on.

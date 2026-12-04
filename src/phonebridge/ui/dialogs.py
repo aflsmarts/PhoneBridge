@@ -142,7 +142,7 @@ class WhatsAppGuideDialog(QDialog):
         layout.addWidget(label(guide.afterwards, "caption", wrap=True))
         accent = theme.current().accent
         link = label(f'<a style="color:{accent}; text-decoration:none" href="{HELP_LINK}">'
-                     'WhatsApp Help: "Move chats from iPhone to Android" ↗</a>')
+                     'WhatsApp Help: "Move chats from iPhone to Android" ↗</a>', rich=True)
         link.setOpenExternalLinks(True)
         link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         layout.addWidget(link)
