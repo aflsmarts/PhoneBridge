@@ -1,133 +1,42 @@
-"""The main window: a step sidebar plus the current screen.
-
-Phase 1 implements the first screen, "Connect your phones". Later phases add screens to
-the stack; the sidebar already lists the whole journey so users know what's coming.
-"""
+"""The main window: a step sidebar plus a stack of wizard screens."""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import (
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QMessageBox,
-    QProgressBar,
-    QPushButton,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QStackedWidget, QWidget
 
 from phonebridge import __version__
 from phonebridge.services.device_monitor import DeviceSnapshot
-from phonebridge.ui import theme
-from phonebridge.ui.presenters import CardModel, screen_model
-from phonebridge.ui.widgets import DeviceCard, StepSidebar, label, styled
+from phonebridge.ui.screens.backup import BackupScreen
+from phonebridge.ui.screens.choose import ChooseScreen
+from phonebridge.ui.screens.connect import ConnectScreen
+from phonebridge.ui.screens.done import DoneScreen
+from phonebridge.ui.screens.iphone_move import IPhoneMoveScreen
+from phonebridge.ui.screens.review import ReviewScreen
+from phonebridge.ui.screens.toolkit import ToolkitScreen
+from phonebridge.ui.screens.transfer import TransferScreen
+from phonebridge.ui.widgets import MODE_MOVE, MODE_TOOLKIT, StepSidebar  # noqa: F401
 
 log = logging.getLogger(__name__)
 
-STEPS = ["Connect phones", "Back up iPhone", "Choose what to move", "Review", "Transfer", "Done"]
-
-
-class ConnectScreen(QWidget):
-    """Step 1: shows both phones and what to do to get each one ready."""
-
-    check_again = Signal()
-    continue_clicked = Signal()
-    download_adb = Signal()
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        body = QWidget()
-        content = QVBoxLayout(body)
-        content.setContentsMargins(theme.SPACE_8 + 8, theme.SPACE_8, theme.SPACE_8 + 8, theme.SPACE_6)
-        content.setSpacing(theme.SPACE_2)
-        content.addWidget(label("Connect your phones", "h1"))
-        content.addWidget(label(
-            "Plug both phones into this PC with USB cables. PhoneBridge only reads from "
-            "your iPhone and only adds files to your Android phone. Nothing is deleted.",
-            "body-muted", wrap=True,
-        ))
-        content.addSpacing(theme.SPACE_6)
-
-        cards = QHBoxLayout()
-        cards.setSpacing(theme.SPACE_4)
-        self.iphone_card = DeviceCard("iphone", "Moving from")
-        self.android_card = DeviceCard("android", "Moving to")
-        self.android_card.action_clicked.connect(self.download_adb)
-        arrow = QLabel("→")
-        arrow.setAccessibleName("to")
-        styled(arrow, "h1")
-        arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cards.addWidget(self.iphone_card, 1)
-        cards.addWidget(arrow)
-        cards.addWidget(self.android_card, 1)
-        content.addLayout(cards)
-        content.addStretch(1)
-
-        self.download_progress = QProgressBar()
-        self.download_progress.setVisible(False)
-        self.download_progress.setAccessibleName("Download progress")
-        content.addWidget(self.download_progress)
-        root.addWidget(body, 1)
-
-        footer = QFrame()
-        footer.setObjectName("Footer")
-        bar = QHBoxLayout(footer)
-        bar.setContentsMargins(theme.SPACE_8 + 8, theme.SPACE_4, theme.SPACE_8 + 8, theme.SPACE_4)
-        self.footer_text = label("Looking for phones…", "body-muted")
-        self.check_button = QPushButton("Check again")
-        self.check_button.clicked.connect(self.check_again)
-        self.continue_button = QPushButton("Continue")
-        styled(self.continue_button, "primary")
-        self.continue_button.setEnabled(False)
-        self.continue_button.clicked.connect(self.continue_clicked)
-        for button in (self.check_button, self.continue_button):
-            # Keyboard focus only, so a mouse click doesn't leave a focus ring behind.
-            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        bar.addWidget(self.footer_text, 1)
-        bar.addWidget(self.check_button)
-        bar.addWidget(self.continue_button)
-        root.addWidget(footer)
-
-    def render(self, snapshot: DeviceSnapshot) -> None:
-        model = screen_model(snapshot)
-        self._render_card(self.iphone_card, model.iphone)
-        self._render_card(self.android_card, model.android)
-        self.continue_button.setEnabled(model.can_continue)
-        self.footer_text.setText(model.footer)
-
-    @staticmethod
-    def _render_card(card: DeviceCard, model: CardModel) -> None:
-        card.set_state(
-            model.title, model.status, model.tone, model.details,
-            model.guidance, model.guidance_tone, model.action,
-        )
-
-    def set_download_progress(self, done: int, total: int) -> None:
-        self.download_progress.setVisible(True)
-        self.download_progress.setMaximum(total or 0)  # 0 = busy indicator
-        self.download_progress.setValue(done)
-
-    def hide_download_progress(self) -> None:
-        self.download_progress.setVisible(False)
+STEPS = ["Connect phones", "Back up iPhone", "What to move", "Review", "Transfer", "Done"]
+STEP_CONNECT, STEP_BACKUP, STEP_CHOOSE, STEP_REVIEW, STEP_TRANSFER, STEP_DONE = range(6)
+PAGE_IPHONE_MOVE = 6  # iPhone to iPhone's third step, shown as step 3 in the sidebar.
+PAGE_TOOLKIT = 7
 
 
 class MainWindow(QMainWindow):
     def __init__(self, log_path: str | None = None):
         super().__init__()
         self.setWindowTitle("PhoneBridge")
-        self.setMinimumSize(1040, 660)
+        self.setMinimumSize(1040, 680)
         self._log_path = log_path
+        self._on_close: Callable[[], None] | None = None
+        self._can_close: Callable[[], bool] | None = None
 
         root = QWidget()
         root.setObjectName("Root")
@@ -140,31 +49,55 @@ class MainWindow(QMainWindow):
         )
         self.stack = QStackedWidget()
         self.connect_screen = ConnectScreen()
-        self.stack.addWidget(self.connect_screen)
+        self.backup_screen = BackupScreen()
+        self.choose_screen = ChooseScreen()
+        self.review_screen = ReviewScreen()
+        self.transfer_screen = TransferScreen()
+        self.done_screen = DoneScreen()
+        self.iphone_move_screen = IPhoneMoveScreen()
+        self.toolkit_screen = ToolkitScreen()
+        for screen in (self.connect_screen, self.backup_screen, self.choose_screen,
+                       self.review_screen, self.transfer_screen, self.done_screen,
+                       self.iphone_move_screen, self.toolkit_screen):
+            self.stack.addWidget(screen)
         layout.addWidget(self.sidebar)
         layout.addWidget(self.stack, 1)
         self.setCentralWidget(root)
         root.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         root.setFocus()
 
-        self.connect_screen.continue_clicked.connect(self._on_continue)
-        self._on_close = None
+        self.backup_screen.back_clicked.connect(lambda: self.go_to(STEP_CONNECT))
+        self._move_page = STEP_CONNECT
+        self.sidebar.mode_changed.connect(self.set_mode)
 
-    def on_close(self, callback) -> None:
+    def go_to(self, step: int) -> None:
+        self._move_page = step
+        self.sidebar.set_current(STEP_CHOOSE if step == PAGE_IPHONE_MOVE else step)
+        if self.sidebar.mode == MODE_MOVE:  # In the toolkit, the move waits in the background.
+            self.stack.setCurrentIndex(step)
+
+    def set_mode(self, mode: str) -> None:
+        """Switch between moving phones and the toolkit; moving picks up where it was."""
+        self.sidebar.set_mode(mode)
+        self.stack.setCurrentIndex(PAGE_TOOLKIT if mode == MODE_TOOLKIT else self._move_page)
+
+    def on_close(self, callback: Callable[[], None]) -> None:
         self._on_close = callback
 
     def show_snapshot(self, snapshot: DeviceSnapshot) -> None:
-        self.connect_screen.render(snapshot)
+        from phonebridge.services.device_info_service import phones_in
 
-    def _on_continue(self) -> None:
-        QMessageBox.information(
-            self,
-            "Coming next",
-            "Both phones are ready. Backing up the iPhone is the next step and arrives in the "
-            "next version of PhoneBridge.",
-        )
+        self.connect_screen.render(snapshot)
+        self.toolkit_screen.set_phones(phones_in(snapshot))
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt naming
+        if self._can_close is not None and not self._can_close():
+            event.ignore()
+            return
         if self._on_close:
             self._on_close()
         super().closeEvent(event)
+
+    def can_close(self, check: Callable[[], bool]) -> None:
+        """``check`` returns False to keep the window open (e.g. mid-transfer)."""
+        self._can_close = check

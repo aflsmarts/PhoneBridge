@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -18,6 +19,8 @@ from PySide6.QtWidgets import (
 from phonebridge.domain.guidance import Guidance
 from phonebridge.ui import theme
 from phonebridge.ui.theme import Tone
+
+SPACE_CARD_H = theme.SPACE_6
 
 
 def styled(widget: QWidget, cls: str, **props: str) -> QWidget:
@@ -36,8 +39,12 @@ def repolish(widget: QWidget) -> None:
     widget.update()
 
 
-def label(text: str = "", cls: str | None = None, wrap: bool = False) -> QLabel:
+def label(text: str = "", cls: str | None = None, wrap: bool = False,
+          rich: bool = False) -> QLabel:
+    """A label. Plain text unless ``rich``: names from a backup (chats, folders, devices)
+    are never interpreted as HTML."""
     lbl = QLabel(text)
+    lbl.setTextFormat(Qt.TextFormat.RichText if rich else Qt.TextFormat.PlainText)
     if cls:
         styled(lbl, cls)
     lbl.setWordWrap(wrap)
@@ -49,6 +56,56 @@ def divider() -> QFrame:
     line = QFrame()
     styled(line, "divider")
     return line
+
+
+def clear_layout(layout) -> None:
+    """Remove and delete every widget in a layout (used when re-rendering lists)."""
+    while layout.count():
+        item = layout.takeAt(0)
+        if item.widget():
+            item.widget().deleteLater()
+        elif item.layout():
+            clear_layout(item.layout())
+
+
+class Card(QFrame):
+    """A titled surface. Add content to ``card.content``."""
+
+    def __init__(self, title: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        styled(self, "card")
+        self.content = QVBoxLayout(self)
+        self.content.setContentsMargins(SPACE_CARD_H, theme.SPACE_5, SPACE_CARD_H, theme.SPACE_5)
+        self.content.setSpacing(theme.SPACE_3)
+        self.heading = label(title, "h2")
+        self.heading.setVisible(bool(title))
+        self.content.addWidget(self.heading)
+        if title:
+            self.setAccessibleName(title)
+
+
+class StatTile(QFrame):
+    """A big number with a caption, e.g. "128 / Copied"."""
+
+    def __init__(self, caption: str, tone: Tone = Tone.NEUTRAL, parent: QWidget | None = None):
+        super().__init__(parent)
+        styled(self, "tile")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(theme.SPACE_5, theme.SPACE_4, theme.SPACE_5, theme.SPACE_4)
+        layout.setSpacing(2)
+        self.number = label("0", "tile-number")
+        self.number.setProperty("tone", tone.value)
+        self.caption = label(caption, "tile-label")
+        layout.addWidget(self.number)
+        layout.addWidget(self.caption)
+
+    def set_value(self, value: int, tone: Tone | None = None) -> None:
+        self.number.setText(f"{value:,}")
+        if tone is not None:
+            self.number.setProperty("tone", tone.value)
+            repolish(self.number)
+        self.setAccessibleName(f"{self.caption.text()}: {value:,}")
 
 
 class StatusPill(QLabel):
@@ -130,6 +187,7 @@ class GuidanceBanner(QFrame):
         repolish(self)
         self.title.setText(guidance.title)
         self.message.setText(guidance.message)
+        self.message.setVisible(bool(guidance.message))
         while self._steps.count():
             item = self._steps.takeAt(0)
             if item.widget():
@@ -141,7 +199,7 @@ class GuidanceBanner(QFrame):
             link = label(
                 f'<a style="color:{accent}; text-decoration:none" href="{guidance.link}">'
                 f"{guidance.link_text or 'Open link'} ↗</a>",
-                "banner-step",
+                "banner-step", rich=True,
             )
             link.setOpenExternalLinks(True)
             link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
@@ -149,6 +207,10 @@ class GuidanceBanner(QFrame):
         self.action.setVisible(action is not None)
         if action:
             self.action.setText(action)
+            self.action.setAccessibleDescription(guidance.title)
+        # Screen readers announce the banner as one unit: its title, then the steps.
+        self.setAccessibleName(guidance.title)
+        self.setAccessibleDescription(guidance.as_text())
         self.setVisible(True)
 
 
@@ -218,8 +280,14 @@ class DeviceCard(QFrame):
         self.setAccessibleDescription(f"{title}. {status}.")
 
 
+MODE_MOVE = "move"
+MODE_TOOLKIT = "toolkit"
+
+
 class StepSidebar(QFrame):
-    """The left-hand list of wizard steps."""
+    """The left-hand list of wizard steps, below a switch between moving and the toolkit."""
+
+    mode_changed = Signal(str)  # MODE_MOVE or MODE_TOOLKIT
 
     def __init__(self, steps: list[str], parent: QWidget | None = None):
         super().__init__(parent)
@@ -230,11 +298,26 @@ class StepSidebar(QFrame):
         layout.setSpacing(theme.SPACE_1)
         brand = QLabel("PhoneBridge")
         brand.setObjectName("Brand")
-        tagline = QLabel("iPhone to Android, safely")
+        tagline = QLabel("Move to a new phone, safely")
         tagline.setObjectName("BrandTagline")
         layout.addWidget(brand)
         layout.addWidget(tagline)
-        layout.addSpacing(theme.SPACE_6)
+        layout.addSpacing(theme.SPACE_5)
+        self.mode_buttons: dict[str, QPushButton] = {}
+        group = QButtonGroup(self)
+        for mode, text in ((MODE_MOVE, "Move to a new phone"), (MODE_TOOLKIT, "Phone toolkit")):
+            button = QPushButton(text)
+            button.setCheckable(True)
+            styled(button, "nav")
+            button.clicked.connect(lambda _c=False, m=mode: self.set_mode(m, emit=True))
+            group.addButton(button)
+            self.mode_buttons[mode] = button
+            layout.addWidget(button)
+        self.mode_buttons[MODE_MOVE].setChecked(True)
+        self.mode = MODE_MOVE
+        layout.addSpacing(theme.SPACE_4)
+        self.steps_label = label("STEPS", "section-label")
+        layout.addWidget(self.steps_label)
         self._labels: list[QLabel] = []
         for number, name in enumerate(steps, start=1):
             step = QLabel(f"{number}   {name}")
@@ -245,6 +328,25 @@ class StepSidebar(QFrame):
         self.footer = label("Nothing is ever deleted from either phone.", "caption", wrap=True)
         layout.addWidget(self.footer)
         self.set_current(0)
+
+    def set_step_name(self, index: int, name: str) -> None:
+        step = self._labels[index]
+        step.setText(f"{step.text().split('   ', 1)[0]}   {name}")
+
+    def set_step_count(self, count: int) -> None:
+        """Show only the first ``count`` steps (iPhone to iPhone has fewer)."""
+        self._step_count = count
+        for i, step in enumerate(self._labels):
+            step.setVisible(i < count and self.mode == MODE_MOVE)
+
+    def set_mode(self, mode: str, emit: bool = False) -> None:
+        """The steps only make sense while moving; the toolkit has its own tabs."""
+        self.mode = mode
+        self.mode_buttons[mode].setChecked(True)
+        self.steps_label.setVisible(mode == MODE_MOVE)
+        self.set_step_count(getattr(self, "_step_count", len(self._labels)))
+        if emit:
+            self.mode_changed.emit(mode)
 
     def set_current(self, index: int) -> None:
         for i, step in enumerate(self._labels):

@@ -10,6 +10,14 @@ from phonebridge.domain import guidance
 from phonebridge.domain.devices import MIN_ANDROID_SDK, AndroidInfo, AndroidStatus, DetectionResult
 
 log = logging.getLogger(__name__)
+_last_logged: set[str] = set()
+
+
+def _log_once(message: str) -> None:
+    """Detection runs every few seconds; log each distinct state once, not every poll."""
+    if message not in _last_logged:
+        _last_logged.add(message)
+        log.info("%s", message)
 
 
 def _parse_sdk(value: str | None) -> int | None:
@@ -71,8 +79,6 @@ class AndroidDetector:
             android_version=props.get("ro.build.version.release") or None,
             sdk=sdk,
         )
-        log.info(
-            "Android: %s, Android %s (API %s), status %s",
-            info.display_model, info.android_version, info.sdk, info.status.value,
-        )
+        _log_once(f"Android: {info.display_model}, Android {info.android_version} "
+                  f"(API {info.sdk}), status {info.status.value}")
         return info

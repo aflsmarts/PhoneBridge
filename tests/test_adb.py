@@ -116,3 +116,30 @@ def test_adb_passes_serial_and_args():
     adb, runner = fake_adb({("shell", "getprop"): ok("[a]: [b]\n")})
     assert adb.getprops("SER1") == {"a": "b"}
     assert runner.calls == [["adb", "-s", "SER1", "shell", "getprop"]]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find /sdcard/DCIM -maxdepth 1 -type f -exec stat -c '%s|%n' {} +",
+        "stat -c %s '/sdcard/DCIM/FromiPhone/a > b.jpg'",
+        "content query --uri content://media/external/file --projection _id",
+    ],
+)
+def test_quoted_operators_are_fine(command):
+    check_shell_command_is_safe(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find /sdcard -name x -delete",
+        "find /sdcard -exec rm {} +",
+        "content insert --uri content://x",
+        "ls `rm x`",
+        "cat a 2>/dev/null",
+    ],
+)
+def test_more_unsafe_commands(command):
+    with pytest.raises(UnsafeCommandError):
+        check_shell_command_is_safe(command)

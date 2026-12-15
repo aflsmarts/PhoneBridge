@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
 
@@ -37,6 +40,12 @@ class _PollWorker(QObject):
             self._timer.stop()
 
     @Slot()
+    def resume(self) -> None:
+        if self._timer and not self._timer.isActive():
+            self._timer.start()
+            self.poll()
+
+    @Slot()
     def poll(self) -> None:
         if self._busy:
             return
@@ -53,6 +62,7 @@ class DevicePoller(QObject):
     snapshot = Signal(object)
     _poll_now = Signal()
     _stop = Signal()
+    _resume = Signal()
 
     def __init__(self, monitor: DeviceMonitor, parent: QObject | None = None):
         super().__init__(parent)
@@ -64,12 +74,20 @@ class DevicePoller(QObject):
         self._worker.snapshot.connect(self.snapshot)
         self._poll_now.connect(self._worker.poll)
         self._stop.connect(self._worker.stop)
+        self._resume.connect(self._worker.resume)
 
     def start(self) -> None:
         self._thread.start()
 
     def poll_now(self) -> None:
         self._poll_now.emit()
+
+    def pause(self) -> None:
+        """Stop polling, e.g. while a backup has the iPhone's attention."""
+        self._stop.emit()
+
+    def resume(self) -> None:
+        self._resume.emit()
 
     def shutdown(self) -> None:
         self._stop.emit()
@@ -95,3 +113,60 @@ class AdbDownloader(QThread):
             self.failed.emit("Something went wrong while downloading. Details are in the log file.")
         else:
             self.finished_ok.emit(str(path))
+
+
+class Task(QThread):
+    """Runs one function or coroutine off the GUI thread.
+
+    ``work`` receives a ``progress(float)`` callback. If it returns an awaitable, the task
+    runs it in its own event loop and can be cancelled with :meth:`cancel`.
+    Signals: ``progress(float)``, ``succeeded(object)``, ``failed(object)`` (the exception),
+    ``cancelled()``.
+    """
+
+    progress = Signal(object)  # A float percentage, or a richer progress object.
+    succeeded = Signal(object)
+    failed = Signal(object)
+    cancelled = Signal()
+
+    def __init__(self, work: Callable[[Callable[[float], None]], Any | Awaitable[Any]],
+                 parent: QObject | None = None):
+        super().__init__(parent)
+        self._work = work
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._task: asyncio.Task | None = None
+        self._cancel_requested = False
+
+    def cancel(self) -> None:
+        self._cancel_requested = True
+        loop, task = self._loop, self._task
+        if loop is not None and task is not None:
+            loop.call_soon_threadsafe(task.cancel)
+
+    def run(self) -> None:  # worker thread
+        try:
+            result = self._work(self.progress.emit)
+            if asyncio.iscoroutine(result):
+                result = self._run_coroutine(result)
+        except asyncio.CancelledError:
+            log.info("Task cancelled")
+            self.cancelled.emit()
+        except BaseException as exc:  # noqa: BLE001 - reported to the UI
+            if not isinstance(exc, Exception):
+                raise
+            self.failed.emit(exc)
+        else:
+            self.succeeded.emit(result)
+
+    def _run_coroutine(self, coroutine) -> Any:
+        loop = asyncio.new_event_loop()
+        self._loop = loop
+        try:
+            self._task = loop.create_task(coroutine)
+            if self._cancel_requested:
+                self._task.cancel()
+            return loop.run_until_complete(self._task)
+        finally:
+            self._loop = None
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.close()
